@@ -1,0 +1,61 @@
+[package]
+name = "sockworker"
+description = "Test network programs and devices with TCP, UDP, TLS, ping, raw IP and packet capture"
+homepage = "https://dhplab.com"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sockworker"
+path = "src/main.rs"
+
+[dependencies]
+sock-core = { workspace = true }
+eframe = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { workspace = true, features = ["x11", "wayland"] }
+
+[target.'cfg(windows)'.build-dependencies]
+# exe icon + version info (build.rs). Host-gated: not compiled on a Linux host.
+winresource = "0.1.34"
+
+[package.metadata.deb]
+name = "sockworker"
+maintainer = "DHPLab Consulting <donghyun.park@dhplab.com>"
+copyright = "2026, DHPLab Consulting"
+section = "net"
+priority = "optional"
+# winit and glutin load the window-system and OpenGL libraries with dlopen, so `$auto` does not see
+# them: X11 (libX11, libX11-xcb, libXcursor, libXi via x11-dl; libxcb via x11rb), xkbcommon (also
+# libxkbcommon-x11 on X11), Wayland (libwayland-client, libwayland-egl) and EGL / GLX.
+# No text font is bundled: DejaVu Sans is the fallback UI font.
+depends = "$auto, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libwayland-client0, libwayland-egl1, libegl1, libgl1, fonts-dejavu-core"
+# Korean text (the UI and the monospace log) uses Noto Sans CJK, else NanumGothic.
+suggests = "fonts-noto-cjk"
+extended-description = """\
+A tool for testing and debugging network programs and devices: TCP, UDP and TLS servers and \
+clients, ICMP ping, raw IP, and packet capture saved as pcap. Send text or hex data, once or \
+repeated, and view the traffic in a log that can be filtered and saved to a file. Raw IP and \
+packet capture need the CAP_NET_RAW capability."""
+assets = [
+    ["target/release/sockworker", "usr/bin/", "755"],
+    ["../../packaging/linux/com.dhplab.sockworker.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/com.dhplab.sockworker.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["assets/app-icon/sockworker-icon-16.png", "usr/share/icons/hicolor/16x16/apps/com.dhplab.sockworker.png", "644"],
+    ["assets/app-icon/sockworker-icon-24.png", "usr/share/icons/hicolor/24x24/apps/com.dhplab.sockworker.png", "644"],
+    ["assets/app-icon/sockworker-icon-32.png", "usr/share/icons/hicolor/32x32/apps/com.dhplab.sockworker.png", "644"],
+    ["assets/app-icon/sockworker-icon-48.png", "usr/share/icons/hicolor/48x48/apps/com.dhplab.sockworker.png", "644"],
+    ["assets/app-icon/sockworker-icon-64.png", "usr/share/icons/hicolor/64x64/apps/com.dhplab.sockworker.png", "644"],
+    ["assets/app-icon/sockworker-icon-128.png", "usr/share/icons/hicolor/128x128/apps/com.dhplab.sockworker.png", "644"],
+    ["assets/app-icon/sockworker-icon-256.png", "usr/share/icons/hicolor/256x256/apps/com.dhplab.sockworker.png", "644"],
+    ["assets/app-icon/sockworker-icon-512.png", "usr/share/icons/hicolor/512x512/apps/com.dhplab.sockworker.png", "644"],
+    ["../../LICENSE-MIT", "usr/share/doc/sockworker/", "644"],
+    ["../../LICENSE-APACHE", "usr/share/doc/sockworker/", "644"],
+    ["../../THIRD-PARTY-NOTICES.txt", "usr/share/doc/sockworker/", "644"],
+    ["../../README.md", "usr/share/doc/sockworker/", "644"],
+]

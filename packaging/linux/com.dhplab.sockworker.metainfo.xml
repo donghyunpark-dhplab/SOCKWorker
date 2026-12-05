@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata, named <id>.metainfo.xml. The AppImage has it as <id>.appdata.xml (see installer/build-linux.sh). -->
+<component type="desktop-application">
+  <id>com.dhplab.sockworker</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>SockWorker</name>
+  <summary>Test network programs and devices with TCP, UDP, TLS, ping, raw IP and packet capture</summary>
+  <description>
+    <p>
+      A desktop tool for testing and debugging network programs and devices. Open TCP and TLS
+      servers and clients, UDP sessions, ping, raw IP sends and packet captures, send data and
+      watch what comes back.
+    </p>
+    <ul>
+      <li>TCP client, TCP server with several clients, and UDP sessions in tabs</li>
+      <li>TLS client with certificate verification, and TLS server with a self-signed certificate</li>
+      <li>Ping (ICMP echo)</li>
+      <li>Raw IP send</li>
+      <li>Packet capture, saved to a pcap file</li>
+      <li>Send text or hex, with a choice of line endings, repeat sending and a history of sent data</li>
+      <li>Log view as text, hex or both, with direction and connection filters, pause and clear</li>
+      <li>Save the log to a file</li>
+      <li>Statistics per session; English and Korean user interface</li>
+    </ul>
+    <p>
+      Raw IP and packet capture need extra rights. On Linux, grant CAP_NET_RAW to the program
+      with setcap.
+    </p>
+    <p>
+      SockWorker uses the network only for the sockets you open: no update checks, no telemetry.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.dhplab.sockworker.desktop</launchable>
+  <url type="homepage">https://dhplab.com</url>
+  <url type="vcs-browser">https://github.com/donghyunpark-dhplab/SOCKWorker</url>
+  <url type="bugtracker">https://github.com/donghyunpark-dhplab/SOCKWorker/issues</url>
+  <developer id="com.dhplab">
+    <name>DHPLab Consulting</name>
+  </developer>
+  <categories>
+    <category>Development</category>
+    <category>Network</category>
+  </categories>
+  <keywords>
+    <keyword>TCP</keyword>
+    <keyword>UDP</keyword>
+    <keyword>Socket</keyword>
+    <keyword>Network</keyword>
+    <keyword>TLS</keyword>
+    <keyword>Ping</keyword>
+    <keyword>Packet capture</keyword>
+  </keywords>
+  <provides>
+    <binary>sockworker</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">720</display_length>
+  </requires>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-05"/>
+  </releases>
+</component>

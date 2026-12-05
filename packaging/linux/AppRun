@@ -1,0 +1,24 @@
+#!/bin/sh
+# AppImage entry point of SockWorker.
+#
+# usr/lib holds libxkbcommon, libxkbcommon-x11 and libxcb-xkb from Ubuntu 22.04 (see
+# usr/share/doc/sockworker/BUNDLED-LIBRARIES.txt). winit loads libxkbcommon-x11 at run time for
+# keyboard input on X11, and minimal installations may not have it. libxkbcommon-x11 must come
+# from the same release as libxkbcommon, so the bundled set is used only as a whole, and only when
+# the system has no libxkbcommon-x11 of its own.
+HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+
+has_system_lib() {
+    for ldconfig in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+        if command -v "$ldconfig" >/dev/null 2>&1; then
+            "$ldconfig" -p 2>/dev/null | grep -qF "$1 (libc6,x86-64)"
+            return $?
+        fi
+    done
+    return 1
+}
+
+if ! has_system_lib libxkbcommon-x11.so.0; then
+    export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+exec "$HERE/usr/bin/sockworker" "$@"

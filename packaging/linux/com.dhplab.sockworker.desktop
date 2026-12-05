@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SockWorker
+GenericName=Network Socket Tool
+Comment=Test network programs and devices with TCP, UDP, TLS, ping, raw IP and packet capture
+Exec=sockworker
+Icon=com.dhplab.sockworker
+Terminal=false
+Categories=Development;Debugger;
+Keywords=TCP;UDP;Socket;Server;Client;Network;Debug;Hex;TLS;Ping;ICMP;Raw;Capture;pcap;
+StartupNotify=true
+StartupWMClass=com.dhplab.sockworker

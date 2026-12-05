@@ -1,0 +1,5 @@
+# Windows (MSVC): link the C runtime (VC++ runtime and UCRT) into the exe, so that it runs
+# without the Visual C++ Redistributable (ARCHITECTURE §17.1). RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS
+# in the environment replace this setting; installer\check-imports.ps1 catches that in a release.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

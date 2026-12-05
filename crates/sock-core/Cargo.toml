@@ -1,0 +1,17 @@
+[package]
+name = "sock-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# TLS (ARCHITECTURE §2.2). The crypto provider is aws-lc-rs; ring must not be
+# pulled in (`cargo tree -i ring` stays empty for Windows and Linux).
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+rustls-platform-verifier = "0.7"
+rustls-pki-types = { version = "1", features = ["std"] }
+x509-cert = { version = "0.3", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }

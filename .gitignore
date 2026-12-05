@@ -1,0 +1,17 @@
+# Build output
+target/
+dist/
+
+# Logs and secrets
+*.log
+.env
+.env.*
+*.pfx
+*.p12
+
+# Editor and OS files
+.vscode/*
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

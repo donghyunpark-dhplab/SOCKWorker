@@ -63,7 +63,7 @@ not end the session, shown as a toast).
 ### 2.1 Crates and folders
 
 ```
-Cargo.toml              workspace: resolver 3, edition 2024, rust-version 1.95, version 0.1.0
+Cargo.toml              workspace: resolver 3, edition 2024, rust-version 1.95, version 0.1.1
 .cargo/config.toml      Windows MSVC: C runtime linked into the exe (§17.1)
 crates/sock-core/       library: contract, engine, pure helpers; no UI
   src/types.rs limits.rs engine.rs          contract (§3), limits (§4), Engine (§5)
@@ -81,7 +81,7 @@ crates/app/             package and executable `sockworker`
   src/i18n/             dictionaries (§13.3)
   assets/               lucide icon subset and licence, app icon (§13.4)
   build.rs              Windows exe icon and version info (§17.1)
-tools/gen-icon-font.mjs icon subset font and `infra/lucide.gen.rs`
+icon-font.json          the app's icons; worker-ui's generator makes the subset and `infra/lucide.gen.rs` (§13.4)
 scripts/                third-party notices generator (§17.2), Linux privileged tests (§15.4)
 third-party/            licence texts for the notices generator
 installer/  packaging/linux/                          release packaging (§17)
@@ -94,8 +94,9 @@ installer/  packaging/linux/                          release packaging (§17)
 
 ### 2.2 Dependencies
 
-- **App**: `eframe` 0.37 only (`default-features = false`; `glow`, `clipboard`; on Linux also `x11`,
-  `wayland`). egui's built-in fonts are off (§13.1). No tokio, serde, tracing, dirs, rfd, chrono or
+- **App**: `eframe` 0.37 (`default-features = false`; `glow`, `clipboard`; on Linux also `x11`,
+  `wayland`) and `worker-ui`, the UI parts the Worker series shares (a git dependency pinned to a
+  commit with `rev`; §12.12). egui's built-in fonts are off (§13.1). No tokio, serde, tracing, dirs, rfd, chrono or
   image; what eframe carries is used only through eframe's API (e.g.
   `eframe::icon_data::from_png_bytes`).
 - **sock-core**: std plus the TLS crates: `rustls` 0.23 (`std`, `aws_lc_rs`, `tls12`, no default
@@ -221,12 +222,13 @@ sockets on Linux, so the app calls it only when needed (§10.1).
 Code refers to every number by a named constant, never by a bare literal:
 
 - Engine limits and timings: `crates/sock-core/src/limits.rs`.
-- App-wide numbers: `crates/app/src/consts.rs` (window and icon sizes, log row preview, history
-  size, toast times, log retention, settings save delay, new-session defaults).
-- A size or count that only one screen or module uses stays next to it, e.g. `TAB_MAX_W` and
-  `NEW_SESSION_W` (`features/sessions.rs`), `PANEL_*` (`features/panel.rs`), `EVENTS_PER_FRAME` and
-  `SAFE_NAME_CHARS` (`app.rs`), `MAX_TOASTS` (`infra/toast.rs`), `TEXT_*` (`infra/theme.rs`),
+- App-wide numbers: `crates/app/src/consts.rs` (window sizes, log row preview, send input width,
+  history size, log retention, settings save delay, new-session defaults).
+- A size or count that only one screen or module uses stays next to it, e.g. `NEW_SESSION_W`
+  (`features/sessions.rs`), `EVENTS_PER_FRAME` and `SAFE_NAME_CHARS` (`app.rs`),
   `SELF_SIGNED_DAYS` (`net/tls.rs`).
+- The sizes of the shared UI parts (text and icon sizes, tab width, panel widths, toast times and
+  count) are worker-ui's (§12.12).
 
 Byte sizes and counts are `usize`; milliseconds, counts, MiB and TTL `u32`; ports `u16`; sizes
 `f32`.
@@ -710,8 +712,9 @@ status bar shows whether raw sockets can be opened.
 - `features/`: drawing (`sessions.rs`, `new_kinds.rs`, `panel.rs`, `log_view.rs`, `send.rs`,
   `status.rs`, `settings.rs`). Draw functions read the model (inputs and view settings may change
   directly) and push `Action`s.
-- `infra/`: `i18n`, `icons`, `fonts`, `theme`, `widgets`, `toast`, `settings`, `localtime`,
-  `diaglog`, `save_dialog`, `elevation`, `about`, `app_icon`, `open_folder`, `ffi` (§2.3).
+- `infra/`: `i18n`, `icons`, `fonts`, `theme`, `toast`, `settings`, `localtime`, `diaglog`,
+  `save_dialog`, `elevation`, `about`, `app_icon`, `open_folder`, `ffi` (§2.3). The screens draw
+  with worker-ui's parts (§12.12).
 
 ### 11.3 Events into the model
 
@@ -750,7 +753,7 @@ entries in one frame. The window stays responsive while large loopback transfers
 ├───────────────────────────────────────────────────────────────────────────┤
 │ [● TCP server 127.0.0.1:5000 ×] [● TCP client 127.0.0.1:5000 ×]            │ tabs
 ├─────────────────┬─────────────────────────────────────────────────────────┤
-│ 2 connections   │ [Text|Hex|Both] Direction[All] Connection[All]   [⏸][⤓][🗑][Save] │
+│ 2 connections   │ [Text|Hex|Both] Direction[All] Connection[All] [⏸][⤓][🗑][Export] │
 │ ● #3 127.0.0.1… │ Time         Dir Peer                Len Content         │
 │ ● #4 127.0.0.1… │ 10:21:03.120 ●   #3 127.0.0.1:50311  –   Connected       │
 │ Statistics      │ 10:21:03.150 RX  #3 127.0.0.1:50311  5   hello           │
@@ -770,20 +773,24 @@ entries in one frame. The window stays responsive while large loopback transfers
   About.
 - Tab: state dot, kind icon, name, close button. Name `{kind} {address}`: servers, UDP and raw IP
   the local address, clients the remote one, ping the target, capture the interface name
-  (`Capture 127.0.0.1` for loopback). Width follows the name up to `TAB_MAX_W` (240), then `…`
-  with a tooltip. The same name heads saved logs and names saved files (§7).
+  (`Capture 127.0.0.1` for loopback). Width follows the name up to worker-ui's `TAB_MAX_WIDTH`
+  (269), then `…` with a tooltip. The same name heads saved logs and names saved files (§7).
 - Dot: green open or listening, yellow opening, gray closed (and a finished ping), red failed.
-- Only the chosen tab has the accent fill. The row scrolls horizontally (also with the wheel),
-  shows its scroll bar only when it overflows and brings a new or chosen tab into view. `×` closes
+- The tab strip is worker-ui's (`tabs::tab_strip`). Only the chosen tab has the accent fill, its
+  kind icon in the name's colour. The row scrolls by whole tabs (also with the wheel), shows its
+  scroll bar only when it overflows and brings a new or chosen tab into view. `×` closes
   the session and removes the tab at once. With no tab, a hint with a New session button shows.
 
 ### 12.3 New-session window
 
-- Width `NEW_SESSION_W` (560), height from the content; centred when opened, then fixed.
+- Width `NEW_SESSION_W` (560), height from the content; centred when opened, then fixed. The frame
+  is worker-ui's dialog (`dialog::Dialog`): the kinds stay at the top while only the form scrolls
+  in a small app window.
 - Kinds: a 4 × 2 segmented grid — TCP client, TCP server, TLS client, TLS server / UDP, Ping, Raw
   IP, Packet capture.
 - The form has a fixed label column (the longest label of any kind in that language) and a fixed
-  input column, so inputs start on one line for every kind; units follow the input. Technical
+  input column, so inputs start on one line for every kind; units sit in their own column after the
+  inputs, so inputs with and without a unit end on one line. Technical
   labels (NODELAY, SNI, ALPN, address family, TTL, DF, protocol number, snaplen, promiscuous mode,
   certificate check) have a short tooltip.
 - Fields: TCP client host, port, connect timeout, NODELAY, Advanced TTL / local address / local
@@ -803,7 +810,8 @@ entries in one frame. The window stays responsive while large loopback transfers
   its form: the reason and, on Windows, "Restart as administrator" (§10.2), on Linux the setcap
   command (§10.3). Open is disabled for `Unavailable`, allowed for `Limited`. Windows notes for raw
   IP and capture are in a collapsed "Good to know on Windows" section.
-- Cancel and Open (primary) at the bottom right. Opening stores the values as next defaults
+- Cancel and Open (primary) at the bottom right. "Restart as administrator" with tabs open asks
+  first in worker-ui's confirmation window (`dialog::confirm`). Opening stores the values as next defaults
   (except the TLS "off" choice, the TCP / UDP TTL and the raw IP "allow other source addresses",
   which is asked again at every open).
 
@@ -813,19 +821,23 @@ TCP / TLS servers: the connections (`#id peer`, connection time, bytes, Disconne
 session statistics right under them; clients: their connection; ping: the target. UDP, raw IP and
 capture have none. A TLS connection shows its details (version, cipher, ALPN, SNI, certificates,
 SHA-256 in monospace with a copy button); the "certificate not checked" warning is only for a TLS
-client with verification off. Width can be dragged (`PANEL_MIN_W`–`PANEL_MAX_W`); below an app
-width of `PANEL_FOLD_BELOW_W` it starts folded.
+client with verification off; the details and the statistics are read-only name and value grids.
+The panel is worker-ui's (`panel::SidePanel`, its head with the title and the hide button): its
+width can be dragged (200–360, 260 at first); below an app width of 900 it starts folded.
 
 ### 12.5 Log view
 
 - Bar: Text / Hex / Both, direction filter, connection filter (not for UDP; a closed connection
-  stays listed as `#id (closed)` while chosen), Pause / Resume, auto-scroll, Clear, Save (Text,
-  Hex; pcap for capture). The bar wraps by groups; no button is cut or hidden. Disabled buttons say
+  stays listed as `#id (closed)` while chosen), Pause / Resume, auto-scroll, Clear, Export (Text,
+  Hex; pcap for capture). The bar is worker-ui's toolbar: it wraps by groups; no button is cut or
+  hidden. Disabled buttons say
   why in a tooltip.
 - Columns: time (local `HH:MM:SS.mmm`), direction (RX / TX in colour, a dot for connection rows,
   `?` when unknown), peer (`#conn address`; IP only when the port is 0), length (exact; `–`
   without bytes), content (the first `LOG_ROW_PREVIEW_BYTES`, cut to the width with `…`; Both is
-  two lines). Raw IP sessions start in Hex.
+  two lines). Raw IP sessions start in Hex. The headings are worker-ui's (`table`), small and
+  aligned like their values; a ping session's content heading says it is in the ping tool's output
+  format. No line divides the headings from the rows, nor the dump's header from its body.
 - A click selects a row (light-blue background); the dump shows the whole entry. The context menu
   copies the whole entry as text or hex. Pause keeps recording and shows "Paused · N new entries";
   Resume jumps to the end. Scrolling up turns auto-scroll off.
@@ -860,14 +872,16 @@ remote address and raw IP destination are remembered after a successful send.
 
 State and address (a ping shows its target), connections, sent and received bytes and chunks, log
 use against the cap (and evicted entries), capture losses, ping numbers, joined by " · " and cut
-with `…` when narrow; the privilege word stays at the right. English counts use the singular for 1.
+with `…` when narrow (worker-ui's `status_bar`); the privilege word stays at the right. English counts use the singular for 1.
 
 ### 12.9 Toasts
 
-Lower right, above the send bar and status bar; at most 6. Info, success and warning stay
-`TOAST_INFO_MS`, errors `TOAST_ERROR_MS`; hovering restarts the timer. Lines: the summary (from the
-error code), a hint for some codes (what to do or what it means), a saved file's path (wrapped at
-folder separators) with "Open folder", then the OS's own words.
+Lower right, above the send bar and status bar, and above the hex dump (its header row while it is
+folded); drawn by
+worker-ui's `toast::Toasts` (at most 6; info, success and warning stay 4 s, errors 8 s; hovering
+restarts the timer). Lines: the summary (from the error code), a hint for some codes (what to do
+or what it means), an exported file's folder (wrapped at folder separators) and its file name on a
+line of its own with "Open folder", then the OS's own words.
 
 ### 12.10 Save dialog
 
@@ -876,14 +890,15 @@ Saving asks for the place with the OS's save dialog, starting in the last folder
 the window. Windows: comdlg32 `GetSaveFileNameW` (asks before overwriting; a failure is an error
 toast). Linux: `zenity --file-selection --save --confirm-overwrite` or `kdialog
 --getsavefilename` when on `PATH`; otherwise, or when the tool fails (not a cancel), a small window
-in the app. A failure logs one warning with the command and exit code only, never the path.
+in the app (worker-ui's dialog frame). A failure logs one warning with the command and exit code only, never the path.
 
 ### 12.11 Settings and About windows
 
 Settings: language (System, Korean, English), theme, log cap (MiB), and a button that opens the
-data folder; changes apply at once and are saved `SETTINGS_SAVE_DEBOUNCE_MS` later. About: name,
-version, description, licence, copyright, data folder (Open), the third-party notices and the
-lucide licence. The notices' Open button is enabled when `THIRD-PARTY-NOTICES.txt` is found next
+data folder; changes apply at once and are saved `SETTINGS_SAVE_DEBOUNCE_MS` later. About (its
+title names the app): version, description, then a read-only grid of licence, copyright, data
+folder (a path broken after folder separators), icons and the third-party notices; Open data
+folder; the lucide licence. The notices' Open button is enabled when `THIRD-PARTY-NOTICES.txt` is found next
 to the executable (Windows installer and zip) or, on Linux, also in `../share/doc/sockworker/`
 from it (deb and AppImage).
 
@@ -896,14 +911,16 @@ from it (deb and AppImage).
   strong (values), normal (labels), weak (hints).
 - Buttons: primary (accent, one per window), secondary, icon-only. "Pick one" is always a segmented
   control. Inputs have a visible border in the light theme. One corner radius everywhere.
-- Shared widgets in `infra/widgets.rs` (segmented controls, buttons, `FormGrid`, notice bands, term
-  labels, row and state colours); colour and size constants in `infra/theme.rs`.
+- The shared parts come from worker-ui (`widgets`: segmented controls, buttons, `FormGrid` with its
+  unit column, `FactsGrid`, `checkbox_group`, notice bands, term labels, row and state colours;
+  `dialog`, `tabs`, `toolbar`, `status_bar`, `table`, `panel`, `fold`, `path`, `toast`), and so do
+  the series' colours and sizes (`theme`); `infra/theme.rs` holds SockWorker's accent.
 
 ## 13. Fonts, themes, languages, icons
 
 ### 13.1 Fonts
 
-egui's built-in fonts are off; OS fonts are read at start. Windows: Segoe UI → Malgun Gothic →
+egui's built-in fonts are off; OS fonts are read at start by worker-ui (`fonts::install`). Windows: Segoe UI → Malgun Gothic →
 Segoe UI Symbol; monospace Consolas → Malgun Gothic. Linux: Noto Sans CJK KR (or NanumGothic) →
 DejaVu Sans; monospace DejaVu Sans Mono → Noto Sans Mono CJK KR → a proportional Hangul font, so
 Hangul in the log never shows as boxes. A `.ttc` is read once and shared. Missing files are
@@ -913,7 +930,8 @@ draw other glyphs at its code points).
 
 ### 13.2 Themes
 
-System (default, follows the OS), Dark, Light. The user's choice is what is stored.
+System (default, follows the OS), Dark, Light. The user's choice is what is stored; worker-ui
+applies it with SockWorker's accent (`theme::apply`).
 
 ### 13.3 Languages and dictionaries
 
@@ -932,9 +950,11 @@ System (default, follows the OS), Dark, Light. The user's choice is what is stor
 ### 13.4 Icons
 
 - UI icons: a subset of lucide-static 1.82.0 (22 icons, `assets/lucide-subset.ttf`, licence
-  `assets/LICENSE-lucide.txt`) made by `tools/gen-icon-font.mjs`, which also writes `Icon`
-  (`infra/lucide.gen.rs`, not edited by hand). Icons are drawn only with `icon_text`, `icon_button`
-  and `icon_label`, never as a character inside text. Icon-only buttons have tooltips; sizes are
+  `assets/LICENSE-lucide.txt`) made from `icon-font.json` by worker-ui's `tools/gen-icon-font.mjs`,
+  which also writes `Icon` (`infra/lucide.gen.rs`, not edited by hand); worker-ui's parts draw
+  their own icons (chevrons, close, toast kinds) from the crate's subset of the same lucide
+  version. Icons are drawn only with worker-ui's `icon_text`, `icon_label` and
+  `icon_only_button`, never as a character inside text. Icon-only buttons have tooltips; sizes are
   `ICON_*`. State dots are painted circles, not icons. New icons are not added for 0.1.0; screens
   pick from the subset.
 - App icon: `crates/app/assets/app-icon/` (SVG, PNG 16–512, `icon.ico`, `SOURCE.md`) kept byte

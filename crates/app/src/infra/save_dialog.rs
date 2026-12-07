@@ -15,10 +15,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
-use eframe::egui::{self, Align2, RichText};
+use eframe::egui::{self, RichText};
+use worker_ui::dialog::{Answer, Dialog, DialogButtons};
+use worker_ui::widgets::text_input;
 
 use super::i18n;
-use super::widgets::{primary_button, text_input};
 
 /// Tries `name.ext`, `name-2.ext`, ... up to this many (ARCHITECTURE §7.3).
 const SAME_NAME_TRIES: u32 = 100;
@@ -364,9 +365,11 @@ mod imp {
 
 // ───────────────────────────── in-app window ─────────────────────────────
 
-/// The app's own save window (Linux without zenity or kdialog): a path field, Save and Cancel.
+/// The app's own save window (Linux without zenity or kdialog): a path field, Export and Cancel.
 pub struct InAppDialog {
     title: String,
+    /// Open until the user answers (`worker_ui::dialog::Dialog` clears it).
+    open: bool,
     path: String,
     /// What the checks below were made for, so the disk is looked at only when the path changes.
     checked: Option<String>,
@@ -385,6 +388,7 @@ impl InAppDialog {
     pub fn new(req: &Request) -> InAppDialog {
         InAppDialog {
             title: req.title.clone(),
+            open: true,
             path: req.default_path().display().to_string(),
             checked: None,
             folder_missing: false,
@@ -405,48 +409,56 @@ impl InAppDialog {
     }
 }
 
-/// Draws the in-app save window. Returns the answer in the frame it was given.
+/// Draws the in-app save window (`worker_ui::dialog::Dialog`): the path field and its note, then
+/// [Cancel] [Export] at the right; Export is off while the folder is missing, and says why. Enter
+/// in the field exports, Escape cancels. Returns the answer in the frame it was given.
 pub fn show_in_app(ctx: &egui::Context, dlg: &mut InAppDialog) -> Option<InAppAnswer> {
     dlg.check();
-    let mut answer = None;
-    egui::Window::new(dlg.title.as_str())
-        .id(egui::Id::unique("sockworker-save-in-app"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_width(IN_APP_WIDTH);
-            ui.label(i18n::t("common.save_file"));
-            let resp = text_input(ui, &mut dlg.path, "", dlg.folder_missing);
-            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if dlg.folder_missing {
-                ui.label(
-                    RichText::new(i18n::t("common.save_no_folder"))
-                        .small()
-                        .color(ui.visuals().error_fg_color),
-                );
-            } else if dlg.exists {
-                ui.label(
-                    RichText::new(i18n::t("common.save_overwrite"))
-                        .small()
-                        .color(ui.visuals().warn_fg_color),
-                );
-            }
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let can_save = !dlg.folder_missing;
-                if primary_button(ui, can_save, i18n::t("common.save")).clicked()
-                    || (enter && can_save)
-                {
-                    answer = Some(InAppAnswer::Save(PathBuf::from(dlg.path.trim())));
-                }
-                if ui.button(i18n::t("common.cancel")).clicked()
-                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
-                {
-                    answer = Some(InAppAnswer::Cancel);
-                }
-            });
-        });
+    let can_save = !dlg.folder_missing;
+    let blocked = (!can_save).then(|| i18n::t("common.save_blocked"));
+    let buttons =
+        DialogButtons::new(i18n::t("common.save"), i18n::t("common.cancel")).blocked(blocked);
+    let title = dlg.title.clone();
+    let dialog = Dialog::new("sockworker-save-in-app", &title, IN_APP_WIDTH);
+    let (folder_missing, exists) = (dlg.folder_missing, dlg.exists);
+    let path = &mut dlg.path;
+    let shown = dialog.show(ctx, &mut dlg.open, &buttons, |ui| {
+        ui.label(i18n::t("common.save_file"));
+        let resp = text_input(ui, path, "", folder_missing);
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if folder_missing {
+            ui.label(
+                RichText::new(i18n::t("common.save_no_folder"))
+                    .small()
+                    .color(ui.visuals().error_fg_color),
+            );
+        } else if exists {
+            ui.label(
+                RichText::new(i18n::t("common.save_overwrite"))
+                    .small()
+                    .color(ui.visuals().warn_fg_color),
+            );
+        }
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        (enter, escape)
+    })?;
+    let (enter, escape) = shown.inner;
+    let save = || InAppAnswer::Save(PathBuf::from(dlg.path.trim()));
+    let answer = match shown.answer {
+        Some(Answer::Primary) => Some(save()),
+        Some(Answer::Cancel) => Some(InAppAnswer::Cancel),
+        None if enter && can_save => Some(save()),
+        None if escape => Some(InAppAnswer::Cancel),
+        None => None,
+    };
+    if answer.is_some() {
+        dlg.open = false;
+        if shown.answer.is_none() {
+            // Closed by Enter or Escape: the dialog forgets its place, as when it closes itself.
+            let mut closed = false;
+            let _ = dialog.show(ctx, &mut closed, &buttons, |_| ());
+        }
+    }
     answer
 }
 
@@ -649,7 +661,7 @@ mod tests {
         crate::infra::theme::apply(&ctx, crate::infra::settings::ThemeSetting::Light);
         d.path = dir.join("old.txt").display().to_string();
         for _ in 0..2 {
-            let out = crate::infra::run_frame(&ctx, |ui| {
+            let out = worker_ui::test_support::run_frame(&ctx, |ui| {
                 assert_eq!(show_in_app(ui.ctx(), &mut d), None);
             });
             assert!(!out.shapes.is_empty());

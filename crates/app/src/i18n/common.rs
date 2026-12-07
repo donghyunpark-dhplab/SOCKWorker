@@ -1,7 +1,7 @@
 //! Dictionary of the foundation: `common.*`, `error.*` (ARCHITECTURE §3.5), `about.*`, `toast.*`.
 //!
-//! Wording follows ARCHITECTURE §1.4: 세션, 연결, 상대, 대상, 덩어리, 보내기, 로그
-//! (Session, Connection, Peer, Target, Chunk, Send, Log).
+//! Wording follows ARCHITECTURE §1.4 and the series glossary: 세션, 연결, 상대, 대상, N회, 보내기,
+//! 로그, 내보내기 (Session, Connection, Peer, Target, N chunks, Send, Log, Export).
 
 use super::Area;
 
@@ -20,20 +20,24 @@ pub const KO: &[(&str, &str)] = &[
     ("common.close", "닫기"),
     ("common.copy", "복사"),
     // save dialog (ARCHITECTURE §12.10)
-    ("common.save", "저장"),
-    ("common.save_title_log", "로그 저장"),
-    ("common.save_title_pcap", "pcap 저장"),
+    ("common.save", "내보내기"),
+    ("common.save_title_log", "로그 내보내기"),
+    ("common.save_title_pcap", "pcap 내보내기"),
     ("common.save_filter_text", "텍스트 파일 (*.txt)"),
     ("common.save_filter_pcap", "pcap 파일 (*.pcap)"),
     ("common.save_filter_all", "모든 파일 (*.*)"),
-    ("common.save_file", "저장할 파일"),
+    ("common.save_file", "내보낼 파일"),
     (
         "common.save_overwrite",
-        "이미 있는 파일입니다. 저장하면 덮어씁니다.",
+        "이미 있는 파일입니다. 내보내면 덮어씁니다.",
     ),
     (
         "common.save_no_folder",
         "폴더가 없습니다. 있는 폴더 안의 파일 이름을 적으세요.",
+    ),
+    (
+        "common.save_blocked",
+        "있는 폴더 안의 파일 이름을 적어야 내보낼 수 있습니다.",
     ),
     // error (one per ErrorCode, ARCHITECTURE §3.5)
     ("error.resolve_failed", "호스트 이름을 찾지 못했습니다."),
@@ -60,7 +64,7 @@ pub const KO: &[(&str, &str)] = &[
     ("error.data_too_large", "데이터가 너무 큽니다."),
     (
         "error.max_clients",
-        "최대 접속 수에 이르러 새 연결을 거절했습니다.",
+        "최대 연결 수에 이르러 새 연결을 거절했습니다.",
     ),
     ("error.session_exists", "이미 열려 있는 세션입니다."),
     ("error.session_not_found", "세션을 찾지 못했습니다."),
@@ -143,8 +147,11 @@ pub const KO: &[(&str, &str)] = &[
         "많은 서버가 이렇게 닫습니다. 받은 데이터는 그대로입니다.",
     ),
     // save dialog (ARCHITECTURE §12.10)
-    ("toast.save_dialog_open", "저장 창이 이미 열려 있습니다."),
-    ("toast.save_dialog_failed", "저장 창을 열지 못했습니다."),
+    (
+        "toast.save_dialog_open",
+        "내보내기 창이 이미 열려 있습니다.",
+    ),
+    ("toast.save_dialog_failed", "내보내기 창을 열지 못했습니다."),
 ];
 
 pub const EN: &[(&str, &str)] = &[
@@ -155,20 +162,24 @@ pub const EN: &[(&str, &str)] = &[
     ("common.close", "Close"),
     ("common.copy", "Copy"),
     // save dialog (ARCHITECTURE §12.10)
-    ("common.save", "Save"),
-    ("common.save_title_log", "Save log"),
-    ("common.save_title_pcap", "Save pcap"),
+    ("common.save", "Export"),
+    ("common.save_title_log", "Export log"),
+    ("common.save_title_pcap", "Export pcap"),
     ("common.save_filter_text", "Text files (*.txt)"),
     ("common.save_filter_pcap", "pcap files (*.pcap)"),
     ("common.save_filter_all", "All files (*.*)"),
-    ("common.save_file", "File to save"),
+    ("common.save_file", "File to export"),
     (
         "common.save_overwrite",
-        "This file already exists. Saving replaces it.",
+        "This file already exists. Exporting replaces it.",
     ),
     (
         "common.save_no_folder",
         "The folder does not exist. Type a file name in an existing folder.",
+    ),
+    (
+        "common.save_blocked",
+        "Type a file name in an existing folder to export.",
     ),
     // error (one per ErrorCode, ARCHITECTURE §3.5)
     ("error.resolve_failed", "Could not resolve the host name."),
@@ -290,9 +301,12 @@ pub const EN: &[(&str, &str)] = &[
         "Many servers close this way. The data received is not affected.",
     ),
     // save dialog (ARCHITECTURE §12.10)
-    ("toast.save_dialog_open", "A save dialog is already open."),
+    (
+        "toast.save_dialog_open",
+        "An export dialog is already open.",
+    ),
     (
         "toast.save_dialog_failed",
-        "Could not open the save dialog.",
+        "Could not open the export dialog.",
     ),
 ];

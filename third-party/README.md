@@ -75,20 +75,32 @@ until someone re-checks that version and updates the entry.
 ## embedded-assets/ — third-party files embedded in an executable
 
 For files that come from a third-party package outside the dependency graph and are embedded in the
-SockWorker executable (currently the lucide icon font subset, `crates/app/assets/lucide-subset.ttf`, from
-the npm package `lucide-static`). The manifest records the upstream package and exact version, the
-declared licence (`declared`, the package's own licence field) and the licences its licence file contains
-(`licenseTextIds`), the licence file (`licenseFile`, `licenseSha256`, copied verbatim from the package),
-where the package was fetched from, and for every embedded file its path, the sha256 of the source file it
-was made from and its `provenance` file. The provenance file is written by the generator that made the
-asset (for the icon font, `tools/gen-icon-font.mjs` writes `crates/app/src/infra/lucide.gen.rs`) and
-carries `// source-package:`, `// source-sha256:`, `// output:` and `// output-sha256:` lines. These texts
-are printed in their own part (Part 3) of the notices file.
+SockWorker executable. Currently these are the two lucide icon font subsets, both made from the npm
+package `lucide-static`: SockWorker's own (`assets/lucide-subset.ttf` of the `sockworker` package, the
+icons only SockWorker draws) and the one of the `worker-ui` crate (`assets/lucide-subset.ttf` of the
+`worker-ui` package, the icons its parts draw).
 
-The run fails (`EMBEDDED ASSET not verified`) when the provenance names another package version or
-source file than the manifest, or when the embedded file's sha256 differs from its provenance
-(regenerate it). Regenerating with a different icon list from the same source needs no manifest change;
-a new upstream version does: fetch its licence file again and update the entry.
+One entry is one third-party package: its licence text is printed once, however many files are made from
+it. The manifest records the upstream package and exact version, the declared licence (`declared`, the
+package's own licence field) and the licences its licence file contains (`licenseTextIds`), the licence
+file (`licenseFile`, `licenseSha256`, copied verbatim from the package), and where the package was
+fetched from. `embeddedIn` lists each Cargo package that embeds files made from it, by its name
+(`package`), and for each of its files (`files`) the path, the sha256 of the source file it was made from
+and its `provenance` file. The paths are relative to that package's folder, which the script takes from
+`cargo metadata`: a workspace member's folder in this repository, or a dependency's source (for
+`worker-ui`, its git checkout in the cargo home). The provenance file is written by the generator that
+made the file (for the icon fonts, `tools/gen-icon-font.mjs` of the WorkerUI repository writes
+`src/infra/lucide.gen.rs` of `sockworker` from `icon-font.json`, and `src/lucide.gen.rs` of
+`worker-ui`) and carries `// source-package:`, `// source-sha256:`, `// output:` and `// output-sha256:`
+lines. These texts are printed in their own part (Part 3) of the notices file.
+
+The run fails (`EMBEDDED ASSET not verified`) when a provenance names another package version or source
+file than the manifest, or when an embedded file's sha256 differs from its provenance (regenerate it). A
+package of `embeddedIn` that `cargo metadata` does not list fails it too (`INVALID supplementary file /
+manifest entry`). Regenerating with a different icon list
+from the same source needs no manifest change; a new upstream version does: fetch its licence file again
+and update the entry. Raising the pinned `worker-ui` commit needs no change either, as long as the crate's
+subset comes from the same upstream version.
 
 The app icon (`crates/app/assets/app-icon/`) was made for SockWorker by DHPLab and is not a third-party
 file; it is not listed here (ARCHITECTURE §17.2).

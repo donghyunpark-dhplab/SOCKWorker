@@ -78,6 +78,10 @@ runs the unit tests of both crates and the engine's real-socket tests. All tests
 `127.0.0.1` and `::1` (port 0) and send nothing beyond loopback. On Linux, the ping tests need
 your user's group inside `net.ipv4.ping_group_range` (the systemd default allows all groups).
 
+The app's screen tests draw with the OS fonts, as the app does: on Windows the system fonts
+(Segoe UI, Malgun Gothic, Consolas); a Linux test PC needs the packages `fonts-noto-cjk` and
+`fonts-dejavu-core`.
+
 Some tests are marked `#[ignore]` and run only when asked for:
 
 ### Performance tests
@@ -148,25 +152,35 @@ when it fails.
 
 ### Icon font
 
-`crates/app/assets/lucide-subset.ttf` is a subset of the lucide icon font, and
-`crates/app/src/infra/lucide.gen.rs` maps icon names to its characters. Both are committed; you
-only need the generator to add an icon or to verify the files.
+Icons are drawn from two subsets of the lucide icon font. The `worker-ui` crate (the UI parts shared
+by the Worker series) carries its own, with the icons its parts draw. SockWorker's own subset,
+`crates/app/assets/lucide-subset.ttf`, holds the icons only SockWorker draws, and
+`crates/app/src/infra/lucide.gen.rs` maps their names to its characters. Both files are committed;
+you only need the generator to add an icon or to verify the files.
 
-The source is the npm package `lucide-static` at the version pinned in the script (currently
+The generator is `tools/gen-icon-font.mjs` of the WorkerUI repository; SockWorker has no generator
+of its own. `icon-font.json` in the repository root is SockWorker's config for it: the output
+paths and the icon list. Run the generator of a local clone of WorkerUI (at the commit SockWorker
+pins in `crates/app/Cargo.toml`) with `--config`.
+
+The source is the npm package `lucide-static` at the version pinned in the generator (currently
 1.82.0). Fetch and unpack it in a folder outside the repository, for example:
 
 ```sh
 npm pack lucide-static@1.82.0           # → lucide-static-1.82.0.tgz
 tar xzf lucide-static-1.82.0.tgz        # → package/
-node tools/gen-icon-font.mjs --source <path>/package             # regenerate
-node tools/gen-icon-font.mjs --check                             # verify the committed files
-node tools/gen-icon-font.mjs --check --source <path>/package     # also rebuild and compare
+# from the repository root:
+node <WorkerUI clone>/tools/gen-icon-font.mjs --config icon-font.json --source <path>/package           # regenerate
+node <WorkerUI clone>/tools/gen-icon-font.mjs --config icon-font.json --check                           # verify the committed files
+node <WorkerUI clone>/tools/gen-icon-font.mjs --config icon-font.json --check --source <path>/package   # also rebuild and compare
 ```
 
-The script checks the SHA-256 of the package's `font/lucide.ttf`, so every run starts from the same
-bytes. To add an icon, add it to the `ICONS` list in the script. After regenerating, run
-`node scripts/gen-third-party-notices.mjs --check`: it verifies the embedded font against the
-record the generator writes into `lucide.gen.rs`.
+The generator checks the SHA-256 of the package's `font/lucide.ttf`, so every run starts from the
+same bytes. To add an icon, add it to the `icons` list in `icon-font.json`. Both subsets must come
+from the same lucide package: a test (`the_icon_font_has_the_lucide_source_of_worker_ui`) compares
+the `source-package` and `source-sha256` lines of `lucide.gen.rs` with the crate's. After
+regenerating, run `node scripts/gen-third-party-notices.mjs --check`: it verifies both embedded
+fonts against the records the generator writes into their `lucide.gen.rs`.
 
 ## Packaging
 

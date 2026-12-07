@@ -22,6 +22,11 @@ use sock_core::{
     TlsClientAuth, TlsClientConfig, TlsIdentity, TlsInfo, TlsServerConfig, TlsServerIdentity,
     TlsVerify, TlsVersions,
 };
+use worker_ui::fold::Fold;
+use worker_ui::icons::ICON_SMALL;
+use worker_ui::widgets::{
+    Choice, FactsGrid, NoticeKind, icon_only_button, notice_band, primary_button,
+};
 
 use super::Action;
 use super::send::Texts;
@@ -30,10 +35,8 @@ use super::sessions::{
     normalize_host, parse_ranged, parse_ttl,
 };
 use super::status::count_key;
-use crate::consts::ICON_BUTTON_SMALL;
 use crate::infra::icons::Icon;
 use crate::infra::settings::{Settings, TlsClientAuthSetting, TlsVerifySetting};
-use crate::infra::widgets::{Choice, NoticeKind, icon_only_button, notice_band, primary_button};
 
 /// Interfaces and capabilities, read when the new-session window opens (never every frame,
 /// ARCHITECTURE §10.1). Empty (no notes, 127.0.0.1 only) when not read.
@@ -652,13 +655,8 @@ fn linux_rights_help(
                 let cmd = setcap_command(exe);
                 ui.horizontal_wrapped(|ui| {
                     ui.add(egui::Label::new(RichText::new(&cmd).monospace()).wrap());
-                    if icon_only_button(
-                        ui,
-                        Icon::Copy,
-                        ICON_BUTTON_SMALL,
-                        tx.t("session.setcap_copy"),
-                    )
-                    .clicked()
+                    if icon_only_button(ui, Icon::Copy, ICON_SMALL, tx.t("session.setcap_copy"))
+                        .clicked()
                     {
                         actions.push(Action::Copy(cmd.clone()));
                     }
@@ -766,7 +764,7 @@ fn availability_band(
         };
         if cfg!(windows) && !elevated && *reason == Reason::NotElevated {
             ui.add_space(4.0);
-            let r = primary_button(ui, true, tx.t("session.restart_admin"))
+            let r = primary_button(ui, None, tx.t("session.restart_admin"))
                 .on_hover_text(tx.t("session.restart_admin_tip"));
             ui.add(
                 egui::Label::new(
@@ -1277,7 +1275,7 @@ fn hints_ui(ui: &mut egui::Ui, tx: Texts, form: &NewSessionForm) {
         weak(ui, key);
     }
     if !windows.is_empty() {
-        egui::CollapsingHeader::new(tx.t("session.windows_notes"))
+        Fold::new(tx.t("session.windows_notes"))
             .id_salt(("sockworker_new_session_windows_notes", form.kind as u8))
             .default_open(false)
             .show(ui, |ui| {
@@ -1337,13 +1335,36 @@ pub fn tls_headline(info: &TlsInfo) -> String {
     parts.join(" · ")
 }
 
-/// One line of the TLS details (ARCHITECTURE §12.12): the label in the normal color, the value
-/// strong; a long value wraps.
-fn tls_detail_row(ui: &mut egui::Ui, label: &str, value: &str) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(label);
-        ui.label(RichText::new(value).strong());
-    });
+/// The value of a TLS detail the connection does not have (no ALPN, no SNI): the empty-value
+/// mark, an en dash, as in the log (ARCHITECTURE §12.5).
+const NO_VALUE: &str = "–";
+/// The name of the fingerprint row (the same in every language).
+const SHA256_NAME: &str = "SHA-256";
+/// The names of the TLS details (ARCHITECTURE §12.4), besides `SHA256_NAME`: the name column is
+/// as wide as the widest of them, so every value starts on one line.
+const TLS_DETAIL_NAMES: [&str; 9] = [
+    "session.tls_version",
+    "session.tls_cipher",
+    "session.tls_kx",
+    "session.tls_alpn",
+    "session.tls_sni",
+    "session.cert_subject",
+    "session.cert_issuer",
+    "session.cert_valid",
+    "session.cert_sans",
+];
+
+/// The read-only grid of the TLS details in the width `ui` has (`worker_ui::widgets::FactsGrid`):
+/// names in the normal colour, values strong, a long value wrapping in the value column
+/// (ARCHITECTURE §12.12).
+fn tls_facts(ui: &egui::Ui, tx: Texts) -> FactsGrid {
+    let mut names: Vec<&str> = TLS_DETAIL_NAMES.iter().map(|k| tx.t(k)).collect();
+    names.push(SHA256_NAME);
+    let name_w = FactsGrid::name_width_for(ui, &names);
+    let value_w = (ui.available_width() - name_w - ui.spacing().item_spacing.x)
+        .max(0.0)
+        .floor();
+    FactsGrid::new(name_w, value_w)
 }
 
 /// The fingerprint in lines of `per_line` bytes, each line but the last ending in ":" (the
@@ -1362,56 +1383,53 @@ pub(super) fn fingerprint_lines(sha256: &[u8; 32], per_line: usize) -> String {
     lines.join(":\n")
 }
 
+/// A certificate: its title as a subheading, then its rows in the grid.
 fn cert_rows(
     ui: &mut egui::Ui,
     tx: Texts,
+    grid: &FactsGrid,
     title: &str,
     c: &CertSummary,
     actions: &mut Vec<Action>,
 ) {
-    ui.label(RichText::new(title).strong());
-    tls_detail_row(ui, tx.t("session.cert_subject"), &c.subject);
-    tls_detail_row(ui, tx.t("session.cert_issuer"), &c.issuer);
-    tls_detail_row(
+    grid.heading(ui, title);
+    grid.text_row(ui, tx.t("session.cert_subject"), &c.subject);
+    grid.text_row(ui, tx.t("session.cert_issuer"), &c.issuer);
+    grid.text_row(
         ui,
         tx.t("session.cert_valid"),
         &format!("{} ~ {}", c.not_before, c.not_after),
     );
     if !c.sans.is_empty() {
-        tls_detail_row(ui, tx.t("session.cert_sans"), &c.sans.join(", "));
+        grid.text_row(ui, tx.t("session.cert_sans"), &c.sans.join(", "));
     }
-    // The SHA-256 in the monospace size (12.5), wrapped between bytes to the panel, with the copy
-    // button beside it (ARCHITECTURE §12.4).
-    ui.label("SHA-256");
+    // The SHA-256 in the monospace size (12.5), wrapped between bytes to the value column, with
+    // the copy button beside it (ARCHITECTURE §12.4).
     let fp = fingerprint(&c.sha256);
-    ui.horizontal_top(|ui| {
-        let pad = ui.spacing().button_padding;
-        let copy_w = ICON_BUTTON_SMALL + 2.0 * pad.x.max(pad.y) + 2.0;
-        let text_w = ui.available_width() - copy_w - ui.spacing().item_spacing.x;
-        let mono = egui::TextStyle::Monospace.resolve(ui.style());
-        let char_w = ui.ctx().fonts_mut(|f| f.glyph_width(&mono, '0')).max(1.0);
-        // "AB:" is three characters a byte.
-        let per_line = ((text_w / (3.0 * char_w)).floor() as usize).clamp(1, 32);
-        ui.add(egui::Label::new(
-            RichText::new(fingerprint_lines(&c.sha256, per_line)).monospace(),
-        ));
-        if crate::infra::widgets::icon_only_button(
-            ui,
-            Icon::Copy,
-            ICON_BUTTON_SMALL,
-            tx.t("session.cert_copy"),
-        )
-        .clicked()
-        {
-            actions.push(Action::Copy(fp.clone()));
-        }
+    grid.row(ui, SHA256_NAME, |ui| {
+        ui.horizontal_top(|ui| {
+            let pad = ui.spacing().button_padding;
+            let copy_w = ICON_SMALL + 2.0 * pad.x.max(pad.y) + 2.0;
+            let text_w = ui.available_width() - copy_w - ui.spacing().item_spacing.x;
+            let mono = egui::TextStyle::Monospace.resolve(ui.style());
+            let char_w = ui.ctx().fonts_mut(|f| f.glyph_width(&mono, '0')).max(1.0);
+            // "AB:" is three characters a byte.
+            let per_line = ((text_w / (3.0 * char_w)).floor() as usize).clamp(1, 32);
+            ui.add(egui::Label::new(
+                RichText::new(fingerprint_lines(&c.sha256, per_line)).monospace(),
+            ));
+            if icon_only_button(ui, Icon::Copy, ICON_SMALL, tx.t("session.cert_copy")).clicked() {
+                actions.push(Action::Copy(fp.clone()));
+            }
+        });
     });
 }
 
-/// A collapsible block under a connection: version, cipher, ALPN, SNI, the certificates with
-/// their expiry and SHA-256 (ARCHITECTURE §12.4). Above it: the orange warning only for a TLS
-/// client that does not check the certificate; a TLS server whose client sent no certificate
-/// (client authentication not asked for, or optional) gets a weak note instead.
+/// A fold under a connection (`worker_ui::fold::Fold`): version, cipher, ALPN, SNI, the
+/// certificates with their expiry and SHA-256, in one read-only grid (ARCHITECTURE §12.4). Above
+/// it: the orange warning only for a TLS client that does not check the certificate; a TLS server
+/// whose client sent no certificate (client authentication not asked for, or optional) gets a weak
+/// note instead.
 pub(super) fn tls_details(
     ui: &mut egui::Ui,
     tx: Texts,
@@ -1434,33 +1452,42 @@ pub(super) fn tls_details(
         }
         _ => {}
     }
-    egui::CollapsingHeader::new(RichText::new(tls_headline(info)).small())
+    Fold::new(RichText::new(tls_headline(info)).small())
         .id_salt(("sockworker_tls_details", id.0.0, id.1.0))
         .default_open(false)
         .show(ui, |ui| {
+            let grid = tls_facts(ui, tx);
             let row = |ui: &mut egui::Ui, key: &str, value: &str| {
-                tls_detail_row(ui, tx.t(key), value);
+                grid.text_row(ui, tx.t(key), value);
             };
             row(ui, "session.tls_version", &info.version);
             row(ui, "session.tls_cipher", &info.cipher);
             if let Some(kx) = &info.kx_group {
                 row(ui, "session.tls_kx", kx);
             }
-            row(ui, "session.tls_alpn", info.alpn.as_deref().unwrap_or("-"));
-            row(ui, "session.tls_sni", info.sni.as_deref().unwrap_or("-"));
+            row(
+                ui,
+                "session.tls_alpn",
+                info.alpn.as_deref().unwrap_or(NO_VALUE),
+            );
+            row(
+                ui,
+                "session.tls_sni",
+                info.sni.as_deref().unwrap_or(NO_VALUE),
+            );
             for (i, c) in info.peer_chain.iter().enumerate() {
                 let title = if i == 0 {
                     tx.t("session.cert_peer").to_owned()
                 } else {
                     tx.tf("session.cert_chain", &[("n", &(i + 1).to_string())])
                 };
-                cert_rows(ui, tx, &title, c, actions);
+                cert_rows(ui, tx, &grid, &title, c, actions);
             }
             if info.peer_chain.is_empty() {
                 ui.label(RichText::new(tx.t("session.cert_none")).weak());
             }
             if let Some(own) = &info.own_self_signed {
-                cert_rows(ui, tx, tx.t("session.cert_own"), own, actions);
+                cert_rows(ui, tx, &grid, tx.t("session.cert_own"), own, actions);
             }
         });
 }
@@ -1975,7 +2002,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::infra::fonts::install(&ctx);
         let tx = Texts::Table(crate::i18n::session::EN);
-        crate::infra::run_frame(&ctx, |ui| foreign_confirm(ui, tx, &mut e));
+        worker_ui::test_support::run_frame(&ctx, |ui| foreign_confirm(ui, tx, &mut e));
         assert!(
             e.raw_foreign_asking && !e.raw_foreign,
             "nothing clicked yet"
@@ -2011,7 +2038,7 @@ mod tests {
             (KindChoice::Ping, false),
         ] {
             let f = form(kind);
-            let out = crate::infra::run_frame(&ctx, |ui| hints_ui(ui, tx, &f));
+            let out = worker_ui::test_support::run_frame(&ctx, |ui| hints_ui(ui, tx, &f));
             assert_eq!(texts(&out).iter().any(|t| t == firewall), shown, "{kind:?}");
         }
     }
@@ -2114,7 +2141,9 @@ mod tests {
         let tx = Texts::Table(crate::i18n::session::EN);
         for kind in [KindChoice::RawIp, KindChoice::Capture] {
             let f = form(kind);
-            let shown = texts(&crate::infra::run_frame(&ctx, |ui| hints_ui(ui, tx, &f)));
+            let shown = texts(&worker_ui::test_support::run_frame(&ctx, |ui| {
+                hints_ui(ui, tx, &f)
+            }));
             let has = |k: &str| shown.iter().any(|t| t == tx.t(k));
             assert_eq!(has("session.windows_notes"), cfg!(windows), "{kind:?}");
             assert_eq!(has("session.raw_firewall_hint"), cfg!(windows), "{kind:?}");

@@ -499,7 +499,7 @@ impl Session {
         }
     }
 
-    /// Open, and for a client also connected (a ping session: its thread has emitted Open).
+    /// Open, and for a client also connected (a ping session: its thread is about to emit Open, or has).
     fn is_open(&self) -> bool {
         self.closing.is_none()
             && match &self.kind {

@@ -2,35 +2,29 @@
 //! connection (TCP and TLS clients) or the target (ping), with the TLS details under a TLS
 //! connection, and the session's statistics right under them.
 //!
-//! The panel can be dragged from `PANEL_MIN_W` to `PANEL_MAX_W` (`PANEL_DEFAULT_W` at first). In
-//! an app window narrower than `PANEL_FOLD_BELOW_W` it starts folded to a thin strip with a show
-//! button; the hide button sits in the panel's head. What the user picks is kept while the window
-//! stays on the same side of that width.
+//! The panel is `worker_ui::panel::SidePanel` with its default widths: it can be dragged from 200
+//! to 360 (260 at first), and in an app window narrower than 900 it starts folded to a thin strip
+//! with a show button (lucide chevron-right); open, its head has the title and the hide button
+//! (chevron-left). What the user picks is kept while the window stays on the same side of 900.
+//! SockWorker draws the contents.
 
 use std::time::{Duration, SystemTime};
 
-use eframe::egui::{self, Id, RichText, Sense, Stroke, vec2};
+use eframe::egui::{self, RichText};
 use sock_core::SessionKind;
 use sock_core::stats::format_bytes;
+use worker_ui::icons::ICON_SMALL;
+use worker_ui::panel::{PanelTexts, SidePanel};
+use worker_ui::widgets::{FactsGrid, icon_only_button};
 
 use super::Action;
 use super::new_kinds;
 use super::send::Texts;
 use super::sessions::{Dot, is_closed, paint_dot};
 use super::status::{dot_of, tf_count};
-use crate::consts::ICON_BUTTON_SMALL;
 use crate::infra::i18n::{t, tf};
 use crate::infra::icons::Icon;
-use crate::infra::theme::CORNER_RADIUS;
-use crate::infra::widgets::icon_only_button;
 use crate::model::{SessionModel, format_ms};
-
-/// Width range and first width of the panel, margins included (ARCHITECTURE §12.4).
-pub const PANEL_MIN_W: f32 = 200.0;
-pub const PANEL_MAX_W: f32 = 360.0;
-pub const PANEL_DEFAULT_W: f32 = 260.0;
-/// In an app window narrower than this the panel starts folded (ARCHITECTURE §12.4).
-pub const PANEL_FOLD_BELOW_W: f32 = 900.0;
 
 /// "mm:ss", or "h:mm:ss" from one hour on.
 pub fn format_elapsed(secs: u64) -> String {
@@ -64,126 +58,44 @@ pub fn has_left_panel(kind: &SessionKind) -> bool {
     has_conn_list(kind) || matches!(kind, SessionKind::Ping(_))
 }
 
-// ---------------------------------------------------------------------------------------------
-// Open or folded
-// ---------------------------------------------------------------------------------------------
-
-/// The user's last pick, and on which side of `PANEL_FOLD_BELOW_W` the window was then.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Fold {
-    open: bool,
-    narrow: bool,
-}
-
-fn fold_id() -> Id {
-    Id::unique("sockworker_panel_fold")
-}
-
-fn is_narrow(window_w: f32) -> bool {
-    window_w < PANEL_FOLD_BELOW_W
-}
-
-/// Whether the panel is open in an app window `window_w` wide: the user's pick while the window
-/// stays on the side of `PANEL_FOLD_BELOW_W` it was picked on, otherwise open unless narrow.
-fn is_open(ctx: &egui::Context, window_w: f32) -> bool {
-    let narrow = is_narrow(window_w);
-    match ctx.data(|d| d.get_temp::<Fold>(fold_id())) {
-        Some(f) if f.narrow == narrow => f.open,
-        _ => !narrow,
+/// The panel's title: the connection count, or "target" for ping.
+fn title(s: &SessionModel) -> String {
+    match s.kind {
+        SessionKind::Ping(_) => t("log.panel_target").to_owned(),
+        _ => tf_count("session.conns_title", "count", s.conns.len() as u64, &[]),
     }
 }
 
-fn set_open(ctx: &egui::Context, open: bool) {
-    let narrow = is_narrow(ctx.content_rect().width());
-    ctx.data_mut(|d| d.insert_temp(fold_id(), Fold { open, narrow }));
-}
-
-/// The fold button: frameless like an icon-only button (ARCHITECTURE §12.12) with a painted
-/// triangle, pointing left to hide the panel and right to show it, like the dump's toggle (the
-/// subset font has no chevron icon, ARCHITECTURE §13.4).
-fn fold_button(ui: &mut egui::Ui, hide: bool, tooltip: &str) -> egui::Response {
-    let side = ICON_BUTTON_SMALL + 2.0 * ui.spacing().button_padding.y;
-    let (rect, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click());
-    let visuals = ui.style().interact(&resp);
-    if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CORNER_RADIUS, visuals.weak_bg_fill);
-    }
-    let c = rect.center();
-    let (w, h) = (side * 0.18, side * 0.24);
-    let dir = if hide { -1.0 } else { 1.0 };
-    let points = vec![
-        c + vec2(-dir * w, -h),
-        c + vec2(-dir * w, h),
-        c + vec2(dir * w, 0.0),
-    ];
-    ui.painter().add(egui::Shape::convex_polygon(
-        points,
-        visuals.fg_stroke.color,
-        Stroke::NONE,
-    ));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
-    resp.on_hover_text(tooltip)
-}
-
-/// The left panel of a session that has one (app.rs draws it before the log): the panel itself
-/// when open, otherwise a thin strip with the show button.
+/// The left panel of a session that has one (app.rs draws it before the log): the panel with its
+/// head (title and hide button) and contents when open, otherwise a thin strip with the show
+/// button. The width and the fold are kept for every session alike.
 pub fn show(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
     if !has_left_panel(&s.kind) {
         return;
     }
-    if is_open(ui.ctx(), ui.ctx().content_rect().width()) {
-        egui::Panel::left("sockworker_conns")
-            .resizable(true)
-            .default_size(PANEL_DEFAULT_W)
-            .size_range(PANEL_MIN_W..=PANEL_MAX_W)
-            .show(ui, |ui| conn_list(ui, s, actions));
-    } else {
-        // Just the show button and a little margin.
-        let side = ICON_BUTTON_SMALL + 2.0 * ui.spacing().button_padding.y;
-        let margin = 4;
-        let frame = egui::Frame::side_top_panel(ui.style()).inner_margin(margin);
-        egui::Panel::left("sockworker_panel_folded")
-            .resizable(false)
-            .frame(frame)
-            .exact_size(side + 2.0 * f32::from(margin) + 1.0)
-            .show(ui, |ui| {
-                ui.add_space(4.0);
-                if fold_button(ui, false, t("log.panel_expand")).clicked() {
-                    set_open(ui.ctx(), true);
-                }
-            });
-    }
+    let title = title(s);
+    let texts = PanelTexts {
+        title: &title,
+        hide: t("log.panel_collapse"),
+        show: t("log.panel_expand"),
+    };
+    SidePanel::default().show(ui, "sockworker_conns", &texts, |ui| {
+        conn_list(ui, s, actions)
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
 // Contents
 // ---------------------------------------------------------------------------------------------
 
-/// The panel's contents: a head (title and hide button), the connections or the ping target,
-/// and the statistics right under them (not pushed to the bottom, ARCHITECTURE §12.4). While a
-/// connection time is on screen, asks for a repaint after one second.
+/// The panel's contents under its head: the connections or the ping target, and the statistics
+/// right under them (not pushed to the bottom, ARCHITECTURE §12.4). While a connection time is on
+/// screen, asks for a repaint after one second.
 pub fn conn_list(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
     egui::ScrollArea::vertical()
         .id_salt(("sockworker_conns", s.id.0))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(4.0);
-            let title = match s.kind {
-                SessionKind::Ping(_) => t("log.panel_target").to_owned(),
-                _ => tf_count("session.conns_title", "count", s.conns.len() as u64, &[]),
-            };
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if fold_button(ui, true, t("log.panel_collapse")).clicked() {
-                        set_open(ui.ctx(), false);
-                    }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
-                    });
-                });
-            });
-            ui.add_space(2.0);
             match &s.kind {
                 SessionKind::Ping(c) => {
                     ui.horizontal(|ui| {
@@ -225,13 +137,8 @@ fn conns(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if server
-                    && icon_only_button(
-                        ui,
-                        Icon::Unplug,
-                        ICON_BUTTON_SMALL,
-                        t("session.disconnect"),
-                    )
-                    .clicked()
+                    && icon_only_button(ui, Icon::Unplug, ICON_SMALL, t("session.disconnect"))
+                        .clicked()
                 {
                     actions.push(Action::Disconnect(s.id, c.id));
                 }
@@ -263,20 +170,21 @@ fn conns(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
     ui.ctx().request_repaint_after(Duration::from_secs(1));
 }
 
-/// The statistics (ARCHITECTURE §12.12): labels in the normal color, values strong. Bytes and times
-/// sent and received; for ping the requests, replies, loss and round trips.
+/// The statistics in a read-only grid (`worker_ui::widgets::FactsGrid`, ARCHITECTURE §12.12):
+/// labels in the normal color, values strong, every value on one line. Bytes and times sent and
+/// received; for ping the requests, replies, loss and round trips.
 fn stats(ui: &mut egui::Ui, s: &SessionModel) {
-    ui.strong(t("session.stats_title"));
-    egui::Grid::new(("sockworker_stats", s.id.0))
-        .num_columns(2)
-        .spacing([10.0, 2.0])
-        .show(ui, |ui| {
-            for (label, value) in stat_rows(s) {
-                ui.label(label);
-                ui.label(RichText::new(value).strong());
-                ui.end_row();
-            }
-        });
+    let rows = stat_rows(s);
+    let names: Vec<&str> = rows.iter().map(|(name, _)| name.as_str()).collect();
+    let name_w = FactsGrid::name_width_for(ui, &names);
+    let value_w = (ui.available_width() - name_w - ui.spacing().item_spacing.x)
+        .max(0.0)
+        .floor();
+    let grid = FactsGrid::new(name_w, value_w);
+    grid.heading(ui, t("session.stats_title"));
+    for (name, value) in &rows {
+        grid.text_row(ui, name, value);
+    }
     ui.add_space(2.0);
 }
 
@@ -458,7 +366,10 @@ mod tests {
         actions: &mut Vec<Action>,
     ) -> (egui::FullOutput, f32) {
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, 720.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(w, 720.0),
+            )),
             events,
             ..Default::default()
         };
@@ -527,18 +438,6 @@ mod tests {
         texts(out).iter().any(|(t, ..)| want.contains(&t.as_str()))
     }
 
-    /// The center of the AccessKit node labelled with one of the texts of `key`.
-    fn node_center(out: &egui::FullOutput, key: &str) -> Option<egui::Pos2> {
-        let want = both(key);
-        let update = out.platform_output.accesskit_update.as_ref()?;
-        update.nodes.iter().find_map(|(_, n)| {
-            let label = n.label()?;
-            let b = n.bounds()?;
-            want.contains(&label)
-                .then(|| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
-        })
-    }
-
     fn click_at(p: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
         vec![
             egui::Event::PointerMoved(p),
@@ -591,43 +490,6 @@ mod tests {
             &mut Vec::new(),
         );
         assert!(log_left < 1.0, "no panel for UDP: {log_left}");
-    }
-
-    /// 260 wide at first; folded below a 900 window, with a show button; the user's pick holds
-    /// while the window stays on the same side of 900 (ARCHITECTURE §12.4).
-    #[test]
-    fn the_panel_folds_in_a_narrow_window_and_keeps_the_pick() {
-        let ctx = ctx();
-        let (m, id) = session(SessionKind::TcpServer(server()), true);
-        let s = m.session(id).unwrap();
-        let mut a = Vec::new();
-        let open_w = |ctx: &egui::Context, w: f32, a: &mut Vec<Action>| {
-            frame(ctx, w, Vec::new(), s, a);
-            frame(ctx, w, Vec::new(), s, a)
-        };
-        let (_, left) = open_w(&ctx, 1100.0, &mut a);
-        assert!((left - PANEL_DEFAULT_W).abs() <= 1.0, "open, 260: {left}");
-        let (out, left) = open_w(&ctx, 720.0, &mut a);
-        assert!(left < 40.0, "folded: {left}");
-        assert!(!has_key(&out, "session.stats_title"));
-
-        // Show it at 720, and it stays shown at 720.
-        let p = node_center(&out, "log.panel_expand").expect("show button");
-        let (out, left) = click(&ctx, 720.0, p, s, &mut a);
-        assert!((left - PANEL_DEFAULT_W).abs() <= 1.0, "shown: {left}");
-        assert!(has_key(&out, "session.stats_title"));
-        let (_, left) = open_w(&ctx, 760.0, &mut a);
-        assert!(left > 200.0, "kept: {left}");
-
-        // At 1100 the panel is open; hide it there: hidden at 1100, and 720 starts folded.
-        let (out, _) = open_w(&ctx, 1100.0, &mut a);
-        let p = node_center(&out, "log.panel_collapse").expect("hide button");
-        let (_, left) = click(&ctx, 1100.0, p, s, &mut a);
-        assert!(left < 40.0, "hidden: {left}");
-        let (_, left) = open_w(&ctx, 1200.0, &mut a);
-        assert!(left < 40.0, "kept hidden: {left}");
-        assert!(a.is_empty(), "{a:?}");
-        const { assert!(PANEL_MIN_W < PANEL_DEFAULT_W && PANEL_DEFAULT_W < PANEL_MAX_W) };
     }
 
     /// The statistics right under the connection, not at the bottom (ARCHITECTURE §12.4); no text
@@ -792,7 +654,7 @@ mod tests {
         assert!(texts(&out).iter().any(|(t, ..)| t == "127.0.0.1"));
         assert!(has_key(&out, "log.panel_ping_replies"));
         // The finished run's dot is gray.
-        let gray = crate::infra::widgets::state_color(crate::infra::widgets::StateColor::Gray);
+        let gray = worker_ui::widgets::state_color(worker_ui::widgets::StateColor::Gray);
         let dot = out
             .shapes
             .iter()

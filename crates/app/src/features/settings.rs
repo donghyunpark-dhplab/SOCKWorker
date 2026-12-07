@@ -1,13 +1,15 @@
 //! Settings window (ARCHITECTURE §12.11): language, theme, log cap. The app applies a change at
 //! once and saves `SETTINGS_SAVE_DEBOUNCE_MS` later.
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Rect, vec2};
 use sock_core::limits::{LOG_CAP_MB_MAX, LOG_CAP_MB_MIN};
+use worker_ui::dialog::Dialog;
+use worker_ui::icons::{ICON_SMALL, icon_label};
+use worker_ui::widgets::FormGrid;
 
 use super::Action;
-use crate::consts::ICON_INLINE;
 use crate::infra::i18n::{self, Lang, t};
-use crate::infra::icons::{Icon, icon_label};
+use crate::infra::icons::Icon;
 use crate::infra::settings::{LangSetting, Settings, ThemeSetting};
 
 /// What the window changed this frame.
@@ -49,80 +51,123 @@ fn theme_key(v: ThemeSetting) -> &'static str {
     }
 }
 
+/// Width of the settings window, whatever the language (it does not follow the content).
+pub const SETTINGS_W: f32 = 360.0;
+
+/// Where the settings window and its content ended up, in screen coordinates. Only the tests
+/// read it.
+#[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(not(test), allow(dead_code))]
+struct SettingsLayout {
+    /// The whole window; None when it is closed.
+    window: Option<Rect>,
+    /// What the body drew.
+    content: Option<Rect>,
+}
+
+/// The settings window (`worker_ui::dialog::Dialog` without a bottom row: a change applies at
+/// once). The close button of the title bar and Escape close it.
 pub fn show(
     ctx: &egui::Context,
     open: &mut bool,
     settings: &mut Settings,
     actions: &mut Vec<Action>,
 ) -> SettingsChange {
+    show_in(ctx, open, settings, actions).0
+}
+
+fn show_in(
+    ctx: &egui::Context,
+    open: &mut bool,
+    settings: &mut Settings,
+    actions: &mut Vec<Action>,
+) -> (SettingsChange, SettingsLayout) {
     let mut change = SettingsChange::default();
+    let mut layout = SettingsLayout::default();
     if !*open {
-        return change;
+        return (change, layout);
     }
     let before = settings.clone();
-    egui::Window::new(t("settings.title"))
-        .id(egui::Id::unique("sockworker_settings"))
-        .open(open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(360.0)
-        .show(ctx, |ui| {
-            egui::Grid::new("sockworker_settings_grid")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label(t("settings.lang"));
-                    egui::ComboBox::from_id_salt("sockworker_settings_lang")
-                        .selected_text(t(lang_key(settings.lang)))
-                        .show_ui(ui, |ui| {
-                            for v in [LangSetting::System, LangSetting::Ko, LangSetting::En] {
-                                ui.selectable_value(&mut settings.lang, v, t(lang_key(v)));
-                            }
-                        });
-                    ui.end_row();
-
-                    ui.label(t("settings.theme"));
-                    egui::ComboBox::from_id_salt("sockworker_settings_theme")
-                        .selected_text(t(theme_key(settings.theme)))
-                        .show_ui(ui, |ui| {
-                            for v in [
-                                ThemeSetting::System,
-                                ThemeSetting::Dark,
-                                ThemeSetting::Light,
-                            ] {
-                                ui.selectable_value(&mut settings.theme, v, t(theme_key(v)));
-                            }
-                        });
-                    ui.end_row();
-
-                    ui.label(t("settings.log_cap"));
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut settings.log_cap_mb)
-                                .range(LOG_CAP_MB_MIN..=LOG_CAP_MB_MAX),
-                        );
-                        ui.label(t("settings.mb"));
-                    });
-                    ui.end_row();
-                });
-            ui.label(RichText::new(t("settings.log_cap_hint")).weak().small());
-            ui.add_space(8.0);
-            let label = icon_label(ui, Icon::FolderOpen, ICON_INLINE, t("settings.data_folder"));
-            if ui.button(label).clicked() {
-                actions.push(Action::OpenDataFolder);
-            }
-        });
+    let shown = settings_dialog(ctx).show_plain(ctx, open, |ui| {
+        body(ui, settings, actions);
+        ui.min_rect()
+    });
+    if let Some(shown) = shown {
+        layout.window = Some(shown.window);
+        layout.content = Some(shown.inner);
+    }
     change.lang = settings.lang != before.lang;
     change.theme = settings.theme != before.theme;
     change.log_cap = settings.log_cap_mb != before.log_cap_mb;
-    change
+    (change, layout)
+}
+
+/// The frame of the settings window: `SETTINGS_W` wide, its content as wide as the window's frame
+/// leaves; as tall as its content; the same margin at the left and the right.
+fn settings_dialog(ctx: &egui::Context) -> Dialog<'static> {
+    let frame = egui::Frame::window(&ctx.global_style());
+    let content_w = SETTINGS_W - frame.total_margin().sum().x;
+    Dialog::new("sockworker_settings", t("settings.title"), content_w)
+}
+
+/// The settings as a form: the inputs fill their column and end on one line with the "MB" unit
+/// slot, so the content reaches the right margin.
+fn body(ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
+    let labels = [
+        t("settings.lang"),
+        t("settings.theme"),
+        t("settings.log_cap"),
+    ];
+    let mb = t("settings.mb");
+    let label_w = FormGrid::label_width_for(ui, &labels);
+    let unit_w = FormGrid::unit_width_for(ui, &[mb]);
+    let gap = ui.spacing().item_spacing.x;
+    let input_w = ui.available_width() - label_w - unit_w - 2.0 * gap;
+    let grid = FormGrid::new(label_w, input_w).unit_column(unit_w);
+
+    grid.row(ui, labels[0], None, None, |ui| {
+        egui::ComboBox::from_id_salt("sockworker_settings_lang")
+            .width(ui.available_width())
+            .selected_text(t(lang_key(settings.lang)))
+            .show_ui(ui, |ui| {
+                for v in [LangSetting::System, LangSetting::Ko, LangSetting::En] {
+                    ui.selectable_value(&mut settings.lang, v, t(lang_key(v)));
+                }
+            });
+    });
+    grid.row(ui, labels[1], None, None, |ui| {
+        egui::ComboBox::from_id_salt("sockworker_settings_theme")
+            .width(ui.available_width())
+            .selected_text(t(theme_key(settings.theme)))
+            .show_ui(ui, |ui| {
+                for v in [
+                    ThemeSetting::System,
+                    ThemeSetting::Dark,
+                    ThemeSetting::Light,
+                ] {
+                    ui.selectable_value(&mut settings.theme, v, t(theme_key(v)));
+                }
+            });
+    });
+    grid.row(ui, labels[2], None, Some(mb), |ui| {
+        let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.add_sized(
+            size,
+            egui::DragValue::new(&mut settings.log_cap_mb).range(LOG_CAP_MB_MIN..=LOG_CAP_MB_MAX),
+        );
+    });
+    grid.hint(ui, t("settings.log_cap_hint"));
+    ui.add_space(8.0);
+    let label = icon_label(ui, Icon::FolderOpen, ICON_SMALL, t("settings.data_folder"));
+    if ui.button(label).clicked() {
+        actions.push(Action::OpenDataFolder);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infra::run_frame;
+    use worker_ui::test_support::run_frame;
 
     #[test]
     fn fixed_languages_map_directly() {
@@ -144,6 +189,48 @@ mod tests {
             for (i, a) in list.iter().enumerate() {
                 assert!(!list[i + 1..].contains(a));
             }
+        }
+    }
+
+    /// SPC-2: the margin from the window's left edge to its content equals the one from the
+    /// content's right end to the window's right edge, in Korean and in English; the window is
+    /// `SETTINGS_W` wide in both (WIN-2).
+    #[test]
+    fn the_settings_window_has_equal_side_margins() {
+        let _lang = i18n::set_lang_test_lock();
+        for lang in [Lang::Ko, Lang::En] {
+            i18n::set_lang(lang);
+            let ctx = egui::Context::default();
+            crate::infra::fonts::install(&ctx);
+            crate::infra::theme::apply(&ctx, ThemeSetting::Light);
+            let mut s = Settings::default();
+            let mut open = true;
+            let mut actions = Vec::new();
+            let mut layout = SettingsLayout::default();
+            // Enough passes for the window to measure itself, settle and fade in.
+            for _ in 0..12 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 720.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    layout = show_in(ui.ctx(), &mut open, &mut s, &mut actions).1;
+                });
+                out.textures_delta.clear();
+            }
+            let window = layout.window.expect("open");
+            let content = layout.content.expect("drawn");
+            let left = content.left() - window.left();
+            let right = window.right() - content.right();
+            assert!(left > 0.0, "{lang:?}: {left}");
+            assert!(
+                (left - right).abs() < 0.5,
+                "{lang:?}: left {left} vs right {right} ({content:?} in {window:?})"
+            );
+            assert!(
+                (window.width() - SETTINGS_W).abs() < 1.0,
+                "{lang:?}: {window:?}"
+            );
         }
     }
 

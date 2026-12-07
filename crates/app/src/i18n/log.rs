@@ -51,15 +51,16 @@ pub const KO: &[(&str, &str)] = &[
         "log.clear_tip",
         "이 세션의 로그를 지웁니다. 통계는 그대로 남습니다.",
     ),
-    ("log.save", "저장"),
-    ("log.save_text", "텍스트로 저장"),
-    ("log.save_hex", "16진으로 저장"),
+    ("log.save", "내보내기"),
+    ("log.save_text", "텍스트로 내보내기"),
+    ("log.save_hex", "16진으로 내보내기"),
     // columns
     ("log.col_time", "시간"),
     ("log.col_dir", "방향"),
     ("log.col_peer", "상대"),
     ("log.col_len", "길이"),
     ("log.col_content", "내용"),
+    ("log.col_content_ping", "내용 (ping 출력 형식)"),
     ("log.rx", "RX"),
     ("log.tx", "TX"),
     // row menu
@@ -81,18 +82,18 @@ pub const KO: &[(&str, &str)] = &[
     ),
     ("log.dump_zero", "빈 데이터입니다 (0바이트)."),
     // Extended kinds (ARCHITECTURE §12.6)
-    ("log.save_pcap", "pcap으로 저장"),
+    ("log.save_pcap", "pcap으로 내보내기"),
     (
         "log.save_pcap_tip",
-        "캡처한 패킷을 Wireshark에서 열 수 있는 pcap 파일로 저장합니다.",
+        "캡처한 패킷을 Wireshark에서 열 수 있는 pcap 파일로 내보냅니다.",
     ),
     (
         "log.save_evicted",
-        "로그 상한으로 지워진 항목 {count}개는 저장되지 않습니다.",
+        "로그 상한으로 지워진 항목 {count}개는 내보내지 않습니다.",
     ),
     (
         "log.save_evicted_one",
-        "로그 상한으로 지워진 항목 {count}개는 저장되지 않습니다.",
+        "로그 상한으로 지워진 항목 {count}개는 내보내지 않습니다.",
     ),
     (
         "log.raw_v6_no_header",
@@ -175,15 +176,16 @@ pub const EN: &[(&str, &str)] = &[
         "log.clear_tip",
         "Clears the log of this session. Statistics are kept.",
     ),
-    ("log.save", "Save"),
-    ("log.save_text", "Save as text"),
-    ("log.save_hex", "Save as hex"),
+    ("log.save", "Export"),
+    ("log.save_text", "Export as text"),
+    ("log.save_hex", "Export as hex"),
     // columns
     ("log.col_time", "Time"),
     ("log.col_dir", "Dir"),
     ("log.col_peer", "Peer"),
     ("log.col_len", "Length"),
     ("log.col_content", "Content"),
+    ("log.col_content_ping", "Content (ping output format)"),
     ("log.rx", "RX"),
     ("log.tx", "TX"),
     // row menu
@@ -199,18 +201,18 @@ pub const EN: &[(&str, &str)] = &[
     ("log.dump_none", "Click a log row to see its hex dump here."),
     ("log.dump_zero", "Empty data (0 bytes)."),
     // Extended kinds (ARCHITECTURE §12.6)
-    ("log.save_pcap", "Save as pcap"),
+    ("log.save_pcap", "Export as pcap"),
     (
         "log.save_pcap_tip",
-        "Saves the captured packets as a pcap file that Wireshark opens.",
+        "Exports the captured packets as a pcap file that Wireshark opens.",
     ),
     (
         "log.save_evicted",
-        "{count} entries dropped by the log cap are not saved.",
+        "{count} entries dropped by the log cap are not exported.",
     ),
     (
         "log.save_evicted_one",
-        "{count} entry dropped by the log cap is not saved.",
+        "{count} entry dropped by the log cap is not exported.",
     ),
     (
         "log.raw_v6_no_header",

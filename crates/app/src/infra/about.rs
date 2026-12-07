@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use eframe::egui::{self, Align2, RichText};
+use eframe::egui::{self, RichText};
+use worker_ui::dialog::Dialog;
+use worker_ui::fold::Fold;
+use worker_ui::icons::{ICON_SMALL, icon_label};
+use worker_ui::widgets::FactsGrid;
 
-use super::icons::{Icon, icon_label};
+use super::icons::Icon;
 use super::{diaglog, i18n, open_folder, settings};
-use crate::consts::ICON_INLINE;
 
 const LICENSE: &str = "MIT OR Apache-2.0";
 const COPYRIGHT: &str = "Copyright (c) 2026 DHPLab Consulting";
@@ -59,98 +62,84 @@ fn open_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// A row of the facts grid: the name in the normal color, the value strong (ARCHITECTURE §12.12).
-fn name_cell(ui: &mut egui::Ui, key: &str) {
-    ui.label(i18n::t(key));
-}
+/// Width of the about window's content.
+const ABOUT_W: f32 = 420.0;
 
-/// About window. `open` is the window's open flag; the close button of the title bar clears it.
+/// The names of the facts grid, for the width of its name column.
+const FACT_NAMES: [&str; 5] = [
+    "about.license",
+    "about.copyright",
+    "about.data_folder",
+    "about.icons",
+    "about.third_party",
+];
+
+/// About window (`worker_ui::dialog::Dialog` without a bottom row). `open` is the window's open
+/// flag; the close button of the title bar and Escape clear it. The dialog keeps its place while
+/// it is open and forgets it when it closes, so the app calls this every frame, open or not.
+/// The title names the app, so the body does not repeat the name: the version, the
+/// description, then the facts in one read-only grid (`worker_ui::widgets::FactsGrid`, every value
+/// on one line; the data folder broken only after folder separators, ARCHITECTURE §12.12).
 pub fn show(ctx: &egui::Context, open: &mut bool) {
-    if !*open {
-        return;
-    }
-    egui::Window::new(i18n::t("about.title"))
-        .open(open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(420.0)
-        .show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.heading(i18n::t("common.app_name"));
-            ui.label(i18n::tf(
-                "about.version",
-                &[("version", env!("CARGO_PKG_VERSION"))],
-            ));
-            ui.add_space(4.0);
-            ui.label(i18n::t("about.description"));
-            ui.add_space(8.0);
-            // One grid, so every value starts on the same line.
-            egui::Grid::new("about-grid")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    name_cell(ui, "about.license");
-                    ui.label(RichText::new(LICENSE).strong());
-                    ui.end_row();
-                    name_cell(ui, "about.copyright");
-                    ui.label(RichText::new(COPYRIGHT).strong());
-                    ui.end_row();
-                    name_cell(ui, "about.data_folder");
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(settings::data_dir().display().to_string()).strong(),
-                        )
-                        .wrap()
-                        .selectable(true),
-                    );
-                    ui.end_row();
-                    name_cell(ui, "about.icons");
-                    ui.label(RichText::new("lucide").strong());
-                    ui.end_row();
-                    name_cell(ui, "about.third_party");
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(NOTICES_FILE).strong());
-                        let path = notices_path();
-                        let resp = ui
-                            .add_enabled(
-                                path.is_some(),
-                                egui::Button::new(i18n::t("about.open_file")),
-                            )
-                            .on_disabled_hover_text(i18n::t("about.third_party_missing"));
-                        if resp.clicked()
-                            && let Some(p) = path
-                            && let Err(e) = open_file(p)
-                        {
-                            diaglog::error(&format!("open {}: {e}", p.display()));
-                        }
-                    });
-                    ui.end_row();
-                });
-            ui.add_space(4.0);
-            let open_label = icon_label(
-                ui,
-                Icon::FolderOpen,
-                ICON_INLINE,
-                i18n::t("about.open_data_folder"),
-            );
-            if ui.button(open_label).clicked() {
-                let dir = settings::data_dir();
-                if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| open_folder(&dir)) {
-                    diaglog::error(&format!("open data folder {}: {e}", dir.display()));
+    Dialog::new("sockworker_about", i18n::t("about.title"), ABOUT_W).show_plain(ctx, open, |ui| {
+        ui.label(i18n::tf(
+            "about.version",
+            &[("version", env!("CARGO_PKG_VERSION"))],
+        ));
+        ui.add_space(4.0);
+        ui.label(i18n::t("about.description"));
+        ui.add_space(8.0);
+        let names: Vec<&str> = FACT_NAMES.iter().map(|k| i18n::t(k)).collect();
+        let name_w = FactsGrid::name_width_for(ui, &names);
+        let value_w = (ABOUT_W - name_w - ui.spacing().item_spacing.x).floor();
+        let grid = FactsGrid::new(name_w, value_w);
+        grid.text_row(ui, i18n::t("about.license"), LICENSE);
+        grid.text_row(ui, i18n::t("about.copyright"), COPYRIGHT);
+        let folder = settings::data_dir().display().to_string();
+        grid.path_row(ui, i18n::t("about.data_folder"), &folder);
+        grid.text_row(ui, i18n::t("about.icons"), "lucide");
+        grid.row(ui, i18n::t("about.third_party"), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(NOTICES_FILE).strong());
+                let path = notices_path();
+                let resp = ui
+                    .add_enabled(
+                        path.is_some(),
+                        egui::Button::new(i18n::t("about.open_file")),
+                    )
+                    .on_disabled_hover_text(i18n::t("about.third_party_missing"));
+                if resp.clicked()
+                    && let Some(p) = path
+                    && let Err(e) = open_file(p)
+                {
+                    diaglog::error(&format!("open {}: {e}", p.display()));
                 }
-            }
-            ui.add_space(8.0);
-            egui::CollapsingHeader::new(i18n::t("about.lucide_notice"))
-                .id_salt("about-lucide")
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(180.0)
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(LUCIDE_LICENSE).monospace().small());
-                        });
-                });
+            });
         });
+        ui.add_space(4.0);
+        let open_label = icon_label(
+            ui,
+            Icon::FolderOpen,
+            ICON_SMALL,
+            i18n::t("about.open_data_folder"),
+        );
+        if ui.button(open_label).clicked() {
+            let dir = settings::data_dir();
+            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| open_folder(&dir)) {
+                diaglog::error(&format!("open data folder {}: {e}", dir.display()));
+            }
+        }
+        ui.add_space(8.0);
+        Fold::new(i18n::t("about.lucide_notice"))
+            .id_salt("about-lucide")
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(LUCIDE_LICENSE).monospace().small());
+                    });
+            });
+    });
 }
 
 #[cfg(test)]
@@ -184,13 +173,37 @@ mod tests {
         let ctx = egui::Context::default();
         crate::infra::fonts::install(&ctx);
         let mut open = true;
-        let out = crate::infra::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
+        let out = worker_ui::test_support::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
         assert!(!out.shapes.is_empty(), "the window paints something");
         assert!(open);
         let mut closed = false;
-        let out = crate::infra::run_frame(&ctx, |ui| show(ui.ctx(), &mut closed));
+        let out = worker_ui::test_support::run_frame(&ctx, |ui| show(ui.ctx(), &mut closed));
         assert!(out.shapes.is_empty());
         assert!(!closed);
+    }
+
+    /// Escape closes the window, as the close button of its title bar does.
+    #[test]
+    fn escape_closes_the_window() {
+        let ctx = egui::Context::default();
+        crate::infra::fonts::install(&ctx);
+        let mut open = true;
+        for _ in 0..3 {
+            worker_ui::test_support::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
+        }
+        assert!(open, "open until closed");
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| show(ui.ctx(), &mut open));
+        assert!(!open, "Escape closes it");
     }
 
     /// With the theme: every value of the facts grid starts on the same line.
@@ -200,9 +213,9 @@ mod tests {
         crate::infra::fonts::install(&ctx);
         crate::infra::theme::apply(&ctx, crate::infra::settings::ThemeSetting::Light);
         let mut open = true;
-        let mut out = crate::infra::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
+        let mut out = worker_ui::test_support::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
         for _ in 0..2 {
-            out = crate::infra::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
+            out = worker_ui::test_support::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
         }
         let left_of = |what: &str| {
             out.shapes
@@ -216,6 +229,56 @@ mod tests {
         let x = left_of(LICENSE);
         for v in [COPYRIGHT, "lucide", NOTICES_FILE] {
             assert!((left_of(v) - x).abs() < 0.5, "{v}");
+        }
+    }
+
+    /// The title names the app and the body does not say it again; nothing in the window is larger
+    /// than the title (ARCHITECTURE §12.11).
+    #[test]
+    fn the_body_does_not_repeat_the_title() {
+        let ctx = egui::Context::default();
+        crate::infra::fonts::install(&ctx);
+        crate::infra::theme::apply(&ctx, crate::infra::settings::ThemeSetting::Light);
+        let mut open = true;
+        let mut out = worker_ui::test_support::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
+        for _ in 0..2 {
+            out = worker_ui::test_support::run_frame(&ctx, |ui| show(ui.ctx(), &mut open));
+        }
+        let texts: Vec<(String, f32)> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => {
+                    let size = t
+                        .galley
+                        .job
+                        .sections
+                        .iter()
+                        .map(|s| s.format.font_id.size)
+                        .fold(0.0, f32::max);
+                    Some((t.galley.text().to_owned(), size))
+                }
+                _ => None,
+            })
+            .collect();
+        let value = |table: &[(&'static str, &'static str)], key: &str| {
+            table
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| *v)
+                .unwrap()
+        };
+        let (ko, en) = (crate::i18n::common::KO, crate::i18n::common::EN);
+        let titles = [value(ko, "about.title"), value(en, "about.title")];
+        let names = [value(ko, "common.app_name"), value(en, "common.app_name")];
+        let title = texts
+            .iter()
+            .find(|(t, _)| titles.contains(&t.as_str()))
+            .expect("the title");
+        assert_eq!(title.1, worker_ui::theme::TEXT_HEADING);
+        for (text, size) in &texts {
+            assert!(!names.contains(&text.as_str()), "the name again: {texts:?}");
+            assert!(*size <= worker_ui::theme::TEXT_HEADING, "{text:?}: {size}");
         }
     }
 }

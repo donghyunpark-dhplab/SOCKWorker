@@ -11,12 +11,13 @@ use sock_core::addr::AddrError;
 use sock_core::codec::{CodecErrorKind, LineEnding};
 use sock_core::limits::{REPEAT_COUNT_MAX, REPEAT_INTERVAL_MS_MAX, REPEAT_INTERVAL_MS_MIN};
 use sock_core::{SessionKind, SessionState};
+use worker_ui::icons::{ICON_SMALL, icon_label};
+use worker_ui::widgets::{Choice, checkbox_group, segmented};
 
 use super::Action;
-use crate::consts::{ICON_INLINE, SEND_INPUT_MIN_W};
+use crate::consts::SEND_INPUT_MIN_W;
 use crate::infra::i18n::{t, tf};
-use crate::infra::icons::{Icon, icon_label};
-use crate::infra::widgets::{Choice, segmented};
+use crate::infra::icons::Icon;
 use crate::model::{ComposeError, ComposeTarget, SendMode, SessionModel};
 
 /// Narrowest send (stop) button, so the button does not jump between languages and states.
@@ -68,6 +69,12 @@ pub struct BarLayout {
     pub error: Option<Rect>,
     #[cfg_attr(not(test), allow(dead_code))]
     pub repeat: Rect,
+    /// The repeat check box with its label.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub repeat_check: Option<Rect>,
+    /// The interval and count, which depend on the repeat check box.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub repeat_dependents: Option<Rect>,
 }
 
 /// Where the bar's texts come from: the app's language, or (tests) one fixed dictionary, so a test
@@ -180,7 +187,7 @@ pub fn show(
 
 /// Width of a button with this icon and text: the laid-out text plus the button padding.
 fn button_width(ui: &egui::Ui, icon: Icon, text: &str) -> f32 {
-    let job = icon_label(ui, icon, ICON_INLINE, text);
+    let job = icon_label(ui, icon, ICON_SMALL, text);
     let galley = WidgetText::from(job).into_galley(
         ui,
         Some(TextWrapMode::Extend),
@@ -236,27 +243,31 @@ fn show_in(
             .rect
     });
 
+    // Repeat: a check box with its text label only (no icon between them), and the interval and
+    // count that depend on it, dimmed but in place while it is off
+    // (`worker_ui::widgets::checkbox_group`, ARCHITECTURE §12.7).
+    let mut repeat_parts = None;
     let repeat = ui
         .horizontal(|ui| {
             ui.add_enabled_ui(!repeating, |ui| {
                 let c = &mut s.composer;
                 let before = (c.repeat_on, c.repeat_interval_ms, c.repeat_count);
-                let label = icon_label(ui, Icon::Repeat, ICON_INLINE, tx.t("send.repeat"));
-                ui.checkbox(&mut c.repeat_on, label)
-                    .on_hover_text(tx.t("send.repeat_tip"));
-                ui.add_enabled_ui(c.repeat_on, |ui| {
+                let (interval, count) = (&mut c.repeat_interval_ms, &mut c.repeat_count);
+                let group = checkbox_group(ui, &mut c.repeat_on, tx.t("send.repeat"), |ui| {
                     ui.label(tx.t("send.interval"));
                     ui.add(
-                        egui::DragValue::new(&mut c.repeat_interval_ms)
+                        egui::DragValue::new(interval)
                             .range(REPEAT_INTERVAL_MS_MIN..=REPEAT_INTERVAL_MS_MAX)
                             .speed(10.0),
                     );
                     ui.label(tx.t("send.ms"));
                     ui.add_space(8.0);
                     ui.label(tx.t("send.count"));
-                    ui.add(egui::DragValue::new(&mut c.repeat_count).range(0..=REPEAT_COUNT_MAX))
+                    ui.add(egui::DragValue::new(count).range(0..=REPEAT_COUNT_MAX))
                         .on_hover_text(tx.t("send.count_tip"));
                 });
+                let checkbox = group.checkbox.on_hover_text(tx.t("send.repeat_tip"));
+                repeat_parts = Some((checkbox.rect, group.dependents));
                 if (c.repeat_on, c.repeat_interval_ms, c.repeat_count) != before {
                     out.edited = true;
                 }
@@ -285,6 +296,8 @@ fn show_in(
         button_needs,
         error,
         repeat,
+        repeat_check: repeat_parts.map(|p| p.0),
+        repeat_dependents: repeat_parts.map(|p| p.1),
     };
     (out, layout)
 }
@@ -367,6 +380,9 @@ fn input_and_button(
             .font(TextStyle::Monospace)
             .desired_width(width),
     );
+    // Enter and the history keys are told in the tooltip, so the placeholder fits the input
+    // (FRM-4).
+    let r = r.on_hover_text(tx.t("send.input_tip"));
     if r.changed() {
         out.edited = true;
     }
@@ -379,7 +395,7 @@ fn input_and_button(
 
     let size = egui::vec2(button_w, 0.0);
     let button = if repeating {
-        let label = icon_label(ui, Icon::Square, ICON_INLINE, tx.t("send.stop"));
+        let label = icon_label(ui, Icon::Square, ICON_SMALL, tx.t("send.stop"));
         let b = ui
             .add(egui::Button::new(label).min_size(size))
             .on_hover_text(tx.t("send.stop_tip"));
@@ -388,7 +404,7 @@ fn input_and_button(
         }
         b
     } else {
-        let label = icon_label(ui, Icon::Send, ICON_INLINE, tx.t("send.send"));
+        let label = icon_label(ui, Icon::Send, ICON_SMALL, tx.t("send.send"));
         let b = ui
             .add_enabled(is_open, egui::Button::new(label).min_size(size))
             .on_hover_text(tx.t("send.send_tip"))
@@ -492,13 +508,13 @@ mod tests {
     use std::time::SystemTime;
 
     use super::*;
-    use crate::infra::run_frame;
     use crate::model::Model;
     use sock_core::codec::CodecError;
     use sock_core::{
         ConnId, DataChunk, Direction, Event, SendId, SessionId, TcpClientConfig, TcpServerConfig,
         UdpConfig,
     };
+    use worker_ui::test_support::run_frame;
 
     fn addr(port: u16) -> SocketAddr {
         SocketAddr::from(([127, 0, 0, 1], port))
@@ -666,7 +682,19 @@ mod tests {
         s: &mut SessionModel,
         error: Option<&ComposeError>,
     ) -> BarLayout {
+        bar_in_window_out(ctx, w, tx, s, error).0
+    }
+
+    /// `bar_in_window`, with what the last frame drew.
+    fn bar_in_window_out(
+        ctx: &egui::Context,
+        w: f32,
+        tx: Texts,
+        s: &mut SessionModel,
+        error: Option<&ComposeError>,
+    ) -> (BarLayout, egui::FullOutput) {
         let mut layout = None;
+        let mut last = None;
         let mut actions = Vec::new();
         for _ in 0..2 {
             let input = egui::RawInput {
@@ -682,9 +710,64 @@ mod tests {
                 });
             });
             out.textures_delta.clear();
+            last = Some(out);
         }
         assert!(actions.is_empty());
-        layout.unwrap()
+        (layout.unwrap(), last.unwrap())
+    }
+
+    /// The repeat check box has its text label only, no icon between them; the interval and count
+    /// stay in place after it while repeat is off, dimmed, in both languages (ARCHITECTURE §12.7).
+    #[test]
+    fn the_repeat_box_has_only_its_label_and_its_fields_stay() {
+        let ctx = egui::Context::default();
+        crate::infra::fonts::install(&ctx);
+        crate::infra::theme::apply(&ctx, crate::infra::settings::ThemeSetting::Light);
+        let mut m = Model::new(1 << 20);
+        let udp = open(
+            &mut m,
+            SessionKind::Udp(UdpConfig {
+                bind: addr(6000),
+                broadcast: false,
+                ttl: None,
+            }),
+        );
+        let s = m.session_mut(udp).unwrap();
+        for table in [crate::i18n::session::KO, crate::i18n::session::EN] {
+            for on in [false, true] {
+                s.composer.repeat_on = on;
+                let mut actions = Vec::new();
+                let mut layout = None;
+                let mut out = None;
+                for _ in 0..2 {
+                    let o = run_frame(&ctx, |ui| {
+                        layout = Some(show_in(ui, Texts::Table(table), s, None, &mut actions).1);
+                    });
+                    out = Some(o);
+                }
+                let (l, out) = (layout.unwrap(), out.unwrap());
+                let check = l.repeat_check.expect("the repeat check box");
+                let fields = l.repeat_dependents.expect("its fields");
+                assert!(fields.left() >= check.right() - 0.5, "{check:?} {fields:?}");
+                let repeat_icon = Icon::Repeat.char().to_string();
+                for c in &out.shapes {
+                    if let egui::Shape::Text(t) = &c.shape {
+                        let r = t.galley.rect.translate(t.pos.to_vec2());
+                        assert!(
+                            !(t.galley.text().contains(&repeat_icon) && r.intersects(check)),
+                            "an icon in the check box's label"
+                        );
+                    }
+                }
+                let label = Texts::Table(table).t("send.interval");
+                let drawn = out
+                    .shapes
+                    .iter()
+                    .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == label));
+                assert!(drawn, "the interval is shown, on or off ({on})");
+                assert!(actions.is_empty());
+            }
+        }
     }
 
     /// Rectangles that share more than an edge.
@@ -878,6 +961,150 @@ mod tests {
                 assert!(!error_text_in(Texts::Table(table), &e).is_empty());
             }
         }
+    }
+
+    /// FRM-4: the input line's placeholder is not cut. For every kind with a send bar, in Korean
+    /// and English, in text and hex mode, at the window widths `WINDOW_MIN_W` and 1100, the
+    /// placeholder is drawn whole and its width in the font egui draws it with fits inside the
+    /// input (the input's width less the frame's margin on both sides).
+    #[test]
+    fn the_input_placeholder_is_not_cut() {
+        use crate::consts::{WINDOW_DEFAULT_W, WINDOW_MIN_W};
+        use sock_core::{
+            IpFamily, RawIpConfig, TlsClientConfig, TlsServerConfig, TlsServerIdentity, TlsVerify,
+            TlsVersions,
+        };
+        let ctx = egui::Context::default();
+        crate::infra::fonts::install(&ctx);
+        crate::infra::theme::apply(&ctx, crate::infra::settings::ThemeSetting::Light);
+        let tcp_server = TcpServerConfig {
+            bind: addr(5000),
+            max_clients: 100,
+            nodelay: false,
+            ttl: None,
+        };
+        let tcp_client = TcpClientConfig {
+            host: "127.0.0.1".into(),
+            port: 5000,
+            connect_timeout_ms: 5000,
+            nodelay: false,
+            ttl: None,
+            local_ip: None,
+            local_port: 0,
+        };
+        let raw = |family| {
+            SessionKind::RawIp(RawIpConfig {
+                family,
+                protocol: 253,
+                local: None,
+                header_included: false,
+                allow_foreign_source: false,
+            })
+        };
+        let kinds = [
+            ("tcp server", SessionKind::TcpServer(tcp_server.clone())),
+            ("tcp client", SessionKind::TcpClient(tcp_client.clone())),
+            (
+                "udp",
+                SessionKind::Udp(UdpConfig {
+                    bind: addr(6000),
+                    broadcast: false,
+                    ttl: None,
+                }),
+            ),
+            (
+                "tls server",
+                SessionKind::TlsServer(TlsServerConfig {
+                    tcp: tcp_server,
+                    identity: TlsServerIdentity::SelfSigned,
+                    client_auth: sock_core::TlsClientAuth::None,
+                    versions: TlsVersions::Any,
+                    alpn: Vec::new(),
+                }),
+            ),
+            (
+                "tls client",
+                SessionKind::TlsClient(TlsClientConfig {
+                    tcp: tcp_client,
+                    server_name: None,
+                    verify: TlsVerify::Off,
+                    versions: TlsVersions::Any,
+                    alpn: Vec::new(),
+                    identity: None,
+                }),
+            ),
+            ("raw ipv4", raw(IpFamily::V4)),
+            ("raw ipv6", raw(IpFamily::V6)),
+        ];
+        let mut m = Model::new(1 << 20);
+        let mut sessions = Vec::new();
+        for (name, kind) in kinds {
+            assert!(has_send_bar(&kind), "{name}");
+            let id = open(&mut m, kind);
+            sessions.push((name, id));
+        }
+        // A server with one connection picked as the target, so the target box is at its widest.
+        let (_, server) = sessions[0];
+        m.apply(Event::ConnOpened {
+            session: server,
+            conn: ConnId(4),
+            peer: addr(50312),
+            local: addr(5000),
+            at: SystemTime::UNIX_EPOCH,
+        });
+        m.session_mut(server).unwrap().composer.target = ComposeTarget::Conn(ConnId(4));
+
+        let mut cases = 0;
+        let mut cut = Vec::new();
+        for w in [WINDOW_MIN_W, WINDOW_DEFAULT_W] {
+            for (lang, table) in [
+                ("ko", crate::i18n::session::KO),
+                ("en", crate::i18n::session::EN),
+            ] {
+                let tx = Texts::Table(table);
+                for &(name, id) in &sessions {
+                    for (mode, key) in [
+                        (SendMode::Text, "send.input_hint_text"),
+                        (SendMode::Hex, "send.input_hint_hex"),
+                    ] {
+                        let hint = tx.t(key);
+                        let s = m.session_mut(id).unwrap();
+                        s.composer.mode = mode;
+                        s.composer.input.clear();
+                        let (l, out) = bar_in_window_out(&ctx, w, tx, s, None);
+                        let case = format!("{w} {lang} {name} {mode:?}");
+                        let drawn: Vec<_> = out
+                            .shapes
+                            .iter()
+                            .filter_map(|c| match &c.shape {
+                                egui::Shape::Text(t) if t.galley.text() == hint => Some(t.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        assert_eq!(drawn.len(), 1, "the placeholder is drawn once: {case}");
+                        let t = &drawn[0];
+                        let font = t.galley.job.sections[0].format.font_id.clone();
+                        let text_w = ctx
+                            .fonts_mut(|f| {
+                                f.layout_no_wrap(hint.to_owned(), font, egui::Color32::WHITE)
+                            })
+                            .size()
+                            .x;
+                        // The frame's margin, the same on both sides.
+                        let left = t.pos.x + t.galley.rect.left();
+                        let margin = left - l.input.min.x;
+                        assert!(margin >= 0.0, "{case}: {left} in {:?}", l.input);
+                        let inner_w = l.input.width() - 2.0 * margin;
+                        if t.galley.elided || text_w > inner_w + 0.5 {
+                            cut.push(format!("{case}: text {text_w:.1}, inside {inner_w:.1}"));
+                        }
+                        cases += 1;
+                    }
+                }
+            }
+        }
+        assert!(cut.is_empty(), "the placeholder is cut: {cut:#?}");
+        assert_eq!(cases, 2 * 2 * 7 * 2);
     }
 
     /// A fixed dictionary gives its own texts and fills placeholders like `tf`.

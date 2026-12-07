@@ -13,7 +13,6 @@ pub mod save_dialog;
 pub mod settings;
 pub mod theme;
 pub mod toast;
-pub mod widgets;
 
 use std::io;
 use std::path::Path;
@@ -56,17 +55,6 @@ fn reap(mut child: Child) {
         .spawn(move || {
             let _ = child.wait();
         });
-}
-
-/// Runs one headless egui pass for tests. The texture changes are dropped (egui panics otherwise).
-#[cfg(test)]
-pub(crate) fn run_frame(
-    ctx: &eframe::egui::Context,
-    run_ui: impl FnMut(&mut eframe::egui::Ui),
-) -> eframe::egui::FullOutput {
-    let mut out = ctx.run_ui(eframe::egui::RawInput::default(), run_ui);
-    out.textures_delta.clear();
-    out
 }
 
 #[cfg(test)]

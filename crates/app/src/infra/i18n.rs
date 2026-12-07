@@ -99,10 +99,17 @@ pub fn current() -> Lang {
 /// process-wide language in the middle of it (tests run in parallel). Without it a switch could
 /// land inside one frame: the log bar drawn in one language and the column headings below it in
 /// the other. A test that failed while holding it does not block the others (poison ignored).
+///
+/// Every holder starts in English, whatever the test before it left: a test may end in Korean,
+/// or fail before it switches back, and a holder that expects English text without setting it
+/// then saw Korean (seen: an export named with the Korean word for "client" instead of
+/// "TCP_client_…").
 #[cfg(test)]
 pub(crate) fn set_lang_test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_lang(Lang::En);
+    guard
 }
 
 /// Korean OS → Ko, otherwise En.
@@ -234,6 +241,53 @@ mod tests {
     }
 
     // ---- dictionary rules (ARCHITECTURE §13.3) ----
+
+    /// The words of the Worker series glossary: Korean says "connection" one way only; English says
+    /// "timeout", never "time limit"; a packet's destination is not called the target; what writes a
+    /// file is "Export" (in Korean too), and "Save" stays for what the app keeps.
+    #[test]
+    fn screen_words_follow_the_glossary() {
+        for a in AREAS {
+            for (k, v) in a.ko {
+                assert!(!v.contains("접속"), "{k}: {v}");
+                assert!(!v.contains("대상 주소"), "{k}: {v}");
+            }
+            for (k, v) in a.en {
+                assert!(!v.to_lowercase().contains("time limit"), "{k}: {v}");
+            }
+        }
+        // The texts of writing a log or a pcap to a file.
+        let export = [
+            "common.save",
+            "common.save_title_log",
+            "common.save_title_pcap",
+            "common.save_file",
+            "common.save_overwrite",
+            "common.save_blocked",
+            "toast.save_dialog_open",
+            "toast.save_dialog_failed",
+            "log.save",
+            "log.save_text",
+            "log.save_hex",
+            "log.save_pcap",
+            "log.save_pcap_tip",
+            "log.save_evicted",
+            "log.save_evicted_one",
+            "session.log_saved",
+            "session.log_save_failed",
+            "session.pcap_nothing",
+        ];
+        for key in export {
+            let a = AREAS
+                .iter()
+                .find(|a| a.ko.iter().any(|(k, _)| *k == key))
+                .unwrap_or_else(|| panic!("{key}"));
+            let (ko, en) = (text(a.ko, key), text(a.en, key));
+            assert!(ko.contains("내보") && !ko.contains("저장"), "{key}: {ko}");
+            let en = en.to_lowercase();
+            assert!(en.contains("export") && !en.contains("save"), "{key}: {en}");
+        }
+    }
 
     #[test]
     fn ko_and_en_have_the_same_keys_in_every_area() {

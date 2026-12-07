@@ -14,7 +14,7 @@ all other components are part of both.
 SockWorker also embeds third-party files that are not package dependencies; they
 are listed under "Embedded assets" with their licence texts in Part 3.
 
-Rust crates : 194   (Windows x86_64 and Linux x86_64 builds, including
+Rust crates : 195   (Windows x86_64 and Linux x86_64 builds, including
               build-time dependencies; 15 Windows only, 56 Linux only)
 Assets      : 1   (third-party files embedded in an executable)
 
@@ -103,13 +103,13 @@ bytemuck 1.25.2
   Licence used : Zlib
   Declared     : Zlib OR Apache-2.0 OR MIT
   Source       : https://github.com/Lokathor/bytemuck
-  Licence text : [L99]
+  Licence text : [L100]
 
 bytemuck_derive 1.12.1
   Licence used : Zlib
   Declared     : Zlib OR Apache-2.0 OR MIT
   Source       : https://github.com/Lokathor/bytemuck
-  Licence text : [L99]
+  Licence text : [L100]
 
 byteorder-lite 0.1.0
   Licence used : MIT
@@ -316,7 +316,7 @@ euclid 0.22.14
   Licence used : MIT
   Declared     : MIT OR Apache-2.0
   Source       : https://github.com/servo/euclid
-  Licence text : [L43] [L101]
+  Licence text : [L43] [L102]
 
 fdeflate 0.3.7
   Licence used : MIT
@@ -358,12 +358,12 @@ foldhash 0.1.5
   Licence used : Zlib
   Source       : https://github.com/orlp/foldhash
   Platform     : Linux only
-  Licence text : [L100]
+  Licence text : [L101]
 
 foldhash 0.2.0
   Licence used : Zlib
   Source       : https://github.com/orlp/foldhash
-  Licence text : [L100]
+  Licence text : [L101]
 
 font-types 0.12.7
   Licence used : MIT
@@ -408,7 +408,7 @@ glutin 0.32.3
 glutin-winit 0.5.0
   Licence used : MIT
   Source       : https://github.com/rust-windowing/glutin
-  Licence text : [L102]
+  Licence text : [L103]
 
 glutin_egl_sys 0.7.1
   Licence used : Apache-2.0
@@ -431,7 +431,7 @@ guillotiere 0.7.0
   Licence used : MIT
   Declared     : MIT/Apache-2.0
   Source       : https://github.com/nical/guillotiere
-  Licence text : [L50] [L103]
+  Licence text : [L50] [L104]
 
 harfrust 0.12.0
   Licence used : MIT
@@ -511,14 +511,14 @@ linux-raw-sys 0.12.1
   Declared     : Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   Source       : https://github.com/sunfishcode/linux-raw-sys
   Platform     : Linux only
-  Licence text : [L2] [L10] [L104]
+  Licence text : [L2] [L10] [L105]
 
 linux-raw-sys 0.4.15
   Licence used : Apache-2.0 WITH LLVM-exception
   Declared     : Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   Source       : https://github.com/sunfishcode/linux-raw-sys
   Platform     : Linux only
-  Licence text : [L2] [L10] [L104]
+  Licence text : [L2] [L10] [L105]
 
 litrs 1.1.0
   Licence used : MIT
@@ -543,7 +543,7 @@ memchr 2.8.3
   Declared     : Unlicense OR MIT
   Source       : https://github.com/BurntSushi/memchr
   Platform     : Linux only
-  Licence text : [L28] [L105]
+  Licence text : [L28] [L106]
 
 memmap2 0.9.12
   Licence used : MIT
@@ -742,14 +742,14 @@ rustix 0.38.44
   Declared     : Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   Source       : https://github.com/bytecodealliance/rustix
   Platform     : Linux only
-  Licence text : [L2] [L10] [L106]
+  Licence text : [L2] [L10] [L107]
 
 rustix 1.1.6
   Licence used : Apache-2.0 WITH LLVM-exception
   Declared     : Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
   Source       : https://github.com/bytecodealliance/rustix
   Platform     : Linux only
-  Licence text : [L2] [L10] [L106]
+  Licence text : [L2] [L10] [L107]
 
 rustls 0.23.48
   Licence used : Apache-2.0
@@ -762,7 +762,7 @@ rustls-native-certs 0.8.5
   Declared     : Apache-2.0 OR ISC OR MIT
   Source       : https://github.com/rustls/rustls-native-certs
   Platform     : Linux only
-  Licence text : [L2] [L107]
+  Licence text : [L2] [L108]
 
 rustls-pki-types 1.16.0
   Licence used : MIT
@@ -818,7 +818,7 @@ shlex 2.0.1
   Licence used : MIT
   Declared     : MIT OR Apache-2.0
   Source       : https://github.com/comex/rust-shlex
-  Licence text : [L74] [L108]
+  Licence text : [L74] [L109]
 
 simd-adler32 0.3.10
   Licence used : MIT
@@ -980,19 +980,19 @@ unicode-ident 1.0.27
   Licence used : MIT AND Unicode-3.0
   Declared     : (MIT OR Apache-2.0) AND Unicode-3.0
   Source       : https://github.com/dtolnay/unicode-ident
-  Licence text : [L21] [L97]
+  Licence text : [L21] [L98]
 
 unicode-properties 0.1.5
   Licence used : MIT AND Unicode-3.0
   Declared     : (MIT OR Apache-2.0) AND Unicode-3.0
   Source       : https://github.com/unicode-rs/unicode-properties
-  Licence text : [L83] [L98] [L109]
+  Licence text : [L83] [L99] [L110]
 
 unicode-segmentation 1.13.3
   Licence used : MIT
   Declared     : MIT OR Apache-2.0
   Source       : https://github.com/unicode-rs/unicode-segmentation
-  Licence text : [L83] [L109]
+  Licence text : [L83] [L110]
 
 untrusted 0.9.0
   Licence used : ISC
@@ -1154,6 +1154,12 @@ wl-clipboard-rs 0.9.5
   Platform     : Linux only
   Licence text : [L90]
 
+worker-ui 0.1.0
+  Licence used : MIT
+  Declared     : MIT OR Apache-2.0
+  Source       : https://github.com/donghyunpark-dhplab/WorkerUI
+  Licence text : [L91]
+
 x11-dl 2.21.0
   Licence used : MIT
   Source       : https://github.com/AltF02/x11-rs
@@ -1165,14 +1171,14 @@ x11rb 0.13.2
   Declared     : MIT OR Apache-2.0
   Source       : https://github.com/psychon/x11rb
   Platform     : Linux only
-  Licence text : [L91]
+  Licence text : [L92]
 
 x11rb-protocol 0.13.2
   Licence used : MIT
   Declared     : MIT OR Apache-2.0
   Source       : https://github.com/psychon/x11rb
   Platform     : Linux only
-  Licence text : [L91]
+  Licence text : [L92]
 
 x509-cert 0.3.1
   Licence used : Apache-2.0
@@ -1184,31 +1190,31 @@ xcursor 0.3.11
   Licence used : MIT
   Source       : https://github.com/esposm03/xcursor-rs
   Platform     : Linux only
-  Licence text : [L92]
+  Licence text : [L93]
 
 xkbcommon-dl 0.4.2
   Licence used : MIT
   Source       : https://github.com/rust-windowing/xkbcommon-dl
   Platform     : Linux only
-  Licence text : [L93]
+  Licence text : [L94]
 
 xkeysym 0.2.1
   Licence used : MIT
   Declared     : MIT OR Apache-2.0 OR Zlib
   Source       : https://github.com/notgull/xkeysym
   Platform     : Linux only
-  Licence text : [L94]
+  Licence text : [L95]
 
 xml-rs 0.8.29
   Licence used : MIT
   Source       : https://github.com/kornelski/xml-rs
-  Licence text : [L95]
+  Licence text : [L96]
 
 yasna 0.6.0
   Licence used : MIT
   Declared     : MIT OR Apache-2.0
   Source       : https://github.com/qnighy/yasna.rs
-  Licence text : [L96]
+  Licence text : [L97]
 
 zerocopy 0.8.66
   Licence used : BSD-2-Clause
@@ -1228,7 +1234,7 @@ Embedded assets
 
 Lucide icon font (subset) 1.82.0
   From         : lucide-static (npm package), font/lucide.ttf
-  Embedded in  : sockworker (crates/app)
+  Embedded in  : sockworker (crates/app), worker-ui 0.1.0
   Licence      : ISC (the icons derived from Feather, listed in the licence text, are also under MIT)
   Source       : https://registry.npmjs.org/lucide-static/-/lucide-static-1.82.0.tgz
   Licence text : [E1]
@@ -5997,6 +6003,34 @@ DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 [L91] MIT   (file name: LICENSE-MIT)
+Applies to 1 component:
+  worker-ui 0.1.0
+------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 DHPLab Consulting
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+[L92] MIT   (file name: LICENSE-MIT)
 Applies to 2 components:
   x11rb 0.13.2, x11rb-protocol 0.13.2
 ------------------------------------------------------------------------------
@@ -6028,7 +6062,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-[L92] MIT   (file name: LICENSE)
+[L93] MIT   (file name: LICENSE)
 Applies to 1 component:
   xcursor 0.3.11
 ------------------------------------------------------------------------------
@@ -6056,7 +6090,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-[L93] MIT   (file name: LICENSE)
+[L94] MIT   (file name: LICENSE)
 Applies to 1 component:
   xkbcommon-dl 0.4.2
 ------------------------------------------------------------------------------
@@ -6084,7 +6118,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-[L94] MIT   (file name: LICENSE-MIT)
+[L95] MIT   (file name: LICENSE-MIT)
 Applies to 1 component:
   xkeysym 0.2.1
 ------------------------------------------------------------------------------
@@ -6110,7 +6144,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-[L95] MIT   (file name: LICENSE)
+[L96] MIT   (file name: LICENSE)
 Applies to 1 component:
   xml-rs 0.8.29
 ------------------------------------------------------------------------------
@@ -6138,7 +6172,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-[L96] MIT   (file name: LICENSE-MIT)
+[L97] MIT   (file name: LICENSE-MIT)
 Applies to 1 component:
   yasna 0.6.0
 ------------------------------------------------------------------------------
@@ -6152,7 +6186,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
-[L97] Unicode-3.0   (file name: LICENSE-UNICODE)
+[L98] Unicode-3.0   (file name: LICENSE-UNICODE)
 Applies to 1 component:
   unicode-ident 1.0.27
 ------------------------------------------------------------------------------
@@ -6198,7 +6232,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ------------------------------------------------------------------------------
-[L98] Unicode-3.0   (file name: LICENSE-UNICODE)
+[L99] Unicode-3.0   (file name: LICENSE-UNICODE)
 Applies to 1 component:
   unicode-properties 0.1.5
 ------------------------------------------------------------------------------
@@ -6244,7 +6278,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ------------------------------------------------------------------------------
-[L99] Zlib   (file name: LICENSE-ZLIB)
+[L100] Zlib   (file name: LICENSE-ZLIB)
 Applies to 2 components:
   bytemuck 1.25.2, bytemuck_derive 1.12.1
 ------------------------------------------------------------------------------
@@ -6262,7 +6296,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ------------------------------------------------------------------------------
-[L100] Zlib   (file name: LICENSE)
+[L101] Zlib   (file name: LICENSE)
 Applies to 2 components:
   foldhash 0.1.5, foldhash 0.2.0
 ------------------------------------------------------------------------------
@@ -6288,7 +6322,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ------------------------------------------------------------------------------
-[L101]   (file name: COPYRIGHT)
+[L102]   (file name: COPYRIGHT)
 Applies to 1 component:
   euclid 0.22.14
 ------------------------------------------------------------------------------
@@ -6300,7 +6334,7 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 
 ------------------------------------------------------------------------------
-[L102]   (file name: LICENSE)
+[L103]   (file name: LICENSE)
 Applies to 1 component:
   glutin-winit 0.5.0
 ------------------------------------------------------------------------------
@@ -6326,7 +6360,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-[L103]   (file name: LICENSE-APACHE)
+[L104]   (file name: LICENSE-APACHE)
 Applies to 1 component:
   guillotiere 0.7.0
 ------------------------------------------------------------------------------
@@ -6346,7 +6380,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ------------------------------------------------------------------------------
-[L104]   (file name: COPYRIGHT)
+[L105]   (file name: COPYRIGHT)
 Applies to 2 components:
   linux-raw-sys 0.12.1, linux-raw-sys 0.4.15
 ------------------------------------------------------------------------------
@@ -6382,7 +6416,7 @@ is licensed under:
 at your option.
 
 ------------------------------------------------------------------------------
-[L105]   (file name: COPYING)
+[L106]   (file name: COPYING)
 Applies to 1 component:
   memchr 2.8.3
 ------------------------------------------------------------------------------
@@ -6392,7 +6426,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 
 ------------------------------------------------------------------------------
-[L106]   (file name: COPYRIGHT)
+[L107]   (file name: COPYRIGHT)
 Applies to 2 components:
   rustix 0.38.44, rustix 1.1.6
 ------------------------------------------------------------------------------
@@ -6428,7 +6462,7 @@ is licensed under:
 at your option.
 
 ------------------------------------------------------------------------------
-[L107]   (file name: LICENSE)
+[L108]   (file name: LICENSE)
 Applies to 1 component:
   rustls-native-certs 0.8.5
 ------------------------------------------------------------------------------
@@ -6444,7 +6478,7 @@ respectively.  You may use this software under the terms of any
 of these licenses, at your option.
 
 ------------------------------------------------------------------------------
-[L108]   (file name: LICENSE-APACHE)
+[L109]   (file name: LICENSE-APACHE)
 Applies to 1 component:
   shlex 2.0.1
 ------------------------------------------------------------------------------
@@ -6464,7 +6498,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ------------------------------------------------------------------------------
-[L109]   (file name: COPYRIGHT)
+[L110]   (file name: COPYRIGHT)
 Applies to 2 components:
   unicode-properties 0.1.5, unicode-segmentation 1.13.3
 ------------------------------------------------------------------------------

@@ -18,6 +18,7 @@ use sock_core::logbuf::{LogBuffer, LogEvent};
 use sock_core::packet::ip_of_ethernet;
 use sock_core::pcap::PcapWriter;
 use sock_core::{Command, Engine, Event, EventSink, LinkType, SessionId, SessionKind};
+use worker_ui::toast::{ToastLevel, Toasts};
 
 use crate::consts::{SETTINGS_SAVE_DEBOUNCE_MS, WINDOW_MIN_H, WINDOW_MIN_W};
 use crate::features::new_kinds::{self, SessionEnv};
@@ -27,7 +28,7 @@ use crate::features::{Action, log_view, panel, send, status};
 use crate::infra::elevation::{self, Privilege, Restart};
 use crate::infra::save_dialog::{self, FileKind, InAppAnswer, InAppDialog, Next, Outcome};
 use crate::infra::settings::{self, Settings};
-use crate::infra::toast::{self, ToastLevel, Toasts};
+use crate::infra::toast;
 use crate::infra::{about, diaglog, i18n, localtime, open_folder, theme};
 use crate::model::{ComposeError, Model, NoticeLevel};
 
@@ -171,11 +172,12 @@ pub struct App {
     show_settings: bool,
     new_session_open: bool,
     new_session: NewSessionForm,
-    /// Left top corner of the open new-session window; `None` = center it (ARCHITECTURE §12.3).
-    new_session_pos: Option<egui::Pos2>,
     /// Height of the send bar and the status bar drawn last, kept clear of toasts
     /// (ARCHITECTURE §12.9).
     bottom_inset: f32,
+    /// The hex dump drawn last (only its header row while it is folded), which toasts keep clear
+    /// of too when there is room.
+    toast_avoid: Vec<egui::Rect>,
     /// The last failed send of each session, shown under its input line.
     compose_errors: HashMap<SessionId, ComposeError>,
     /// Settings changed and not saved yet since this moment.
@@ -235,8 +237,8 @@ impl App {
             show_settings: false,
             new_session_open: false,
             new_session,
-            new_session_pos: None,
             bottom_inset: 0.0,
+            toast_avoid: Vec::new(),
             compose_errors: HashMap::new(),
             settings_changed_at: None,
             to_copy: Vec::new(),
@@ -330,7 +332,6 @@ impl App {
                         diaglog::info(&format!("capabilities: {caps:?}"));
                     }
                     self.new_session.set_env(env);
-                    self.new_session_pos = None;
                     self.new_session_open = true;
                 }
             }
@@ -731,6 +732,20 @@ impl App {
         }
     }
 
+    /// The "open folder" button of a toast (a saved file's folder) was clicked; a failure goes to
+    /// the diagnostic log and becomes an error toast.
+    fn open_toast_folder(&mut self, path: &Path) {
+        if let Err(e) = (self.io.open_folder)(path) {
+            diaglog::error(&format!("open folder {}: {e}", path.display()));
+            self.toasts.push(
+                ToastLevel::Error,
+                i18n::tf("toast.open_folder_failed", &[("error", &e.to_string())]),
+                None,
+                None,
+            );
+        }
+    }
+
     fn apply_settings_change(&mut self, ctx: &egui::Context, change: SettingsChange) {
         if change.lang {
             i18n::set_lang(settings_view::lang_of(self.settings.lang));
@@ -791,6 +806,7 @@ impl App {
         });
         // Toasts stay above the status bar, and above the send bar when there is one.
         self.bottom_inset = status_bar.response.rect.height();
+        self.toast_avoid.clear();
 
         let Some(s) = active.and_then(|id| self.model.session_mut(id)) else {
             egui::CentralPanel::default().show(ui, |ui| sessions::empty(ui, actions));
@@ -808,7 +824,10 @@ impl App {
             send::SendOutput::default()
         };
         panel::show(ui, s, actions);
-        egui::CentralPanel::default().show(ui, |ui| log_view::show(ui, s, actions));
+        let log = egui::CentralPanel::default().show(ui, |ui| log_view::show(ui, s, actions));
+        // Toasts keep clear of the hex dump too, open or folded to its header row (they move up
+        // above it while there is room, ARCHITECTURE §12.9).
+        self.toast_avoid.push(log.inner);
 
         if out.edited {
             self.compose_errors.remove(&id);
@@ -981,7 +1000,6 @@ impl eframe::App for App {
             &ctx,
             &mut self.new_session,
             &mut self.new_session_open,
-            &mut self.new_session_pos,
             self.model.sessions.len(),
             &mut actions,
         );
@@ -1012,7 +1030,12 @@ impl eframe::App for App {
             ctx.copy_text(text);
         }
 
-        self.toasts.show(&ctx, self.bottom_inset);
+        let clicked = self
+            .toasts
+            .show(&ctx, &toast::texts(), self.bottom_inset, &self.toast_avoid);
+        for folder in clicked.open_folder {
+            self.open_toast_folder(&folder);
+        }
         self.save_settings_when_due(&ctx);
         if self.close_requested {
             // The elevated process runs; this one ends through `on_exit` (ARCHITECTURE §10.2).
@@ -1503,12 +1526,11 @@ mod tests {
         app.new_session.kind = KindChoice::RawIp;
         for _ in 0..2 {
             let mut actions = Vec::new();
-            crate::infra::run_frame(&ctx, |ui| {
+            worker_ui::test_support::run_frame(&ctx, |ui| {
                 sessions::new_session_window(
                     ui.ctx(),
                     &mut app.new_session,
                     &mut app.new_session_open,
-                    &mut app.new_session_pos,
                     0,
                     &mut actions,
                 )
@@ -1805,11 +1827,11 @@ mod tests {
             let id = open(&mut app, kind);
             opened(&mut app, id);
             let mut actions = Vec::new();
-            crate::infra::run_frame(&ctx, |ui| app.draw(ui, &mut actions));
+            worker_ui::test_support::run_frame(&ctx, |ui| app.draw(ui, &mut actions));
         }
         app.reopen_foreign = Some(SessionId(1));
         let mut actions = Vec::new();
-        crate::infra::run_frame(&ctx, |ui| {
+        worker_ui::test_support::run_frame(&ctx, |ui| {
             sessions::reopen_foreign_window(ui.ctx(), SessionId(1), &mut actions)
         });
         assert!(actions.is_empty());
@@ -2311,6 +2333,28 @@ mod tests {
         fs::remove_dir_all(&data).unwrap();
     }
 
+    /// The "open folder" button of a toast: the app opens the folder; when that fails, an error
+    /// toast says so.
+    #[test]
+    fn a_toast_folder_is_opened_and_a_failure_becomes_a_toast() {
+        fn cannot_open(_: &Path) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::NotFound, "not a folder"))
+        }
+        let (mut app, _tx) = test_app(temp_dir("toast-folder"));
+        let folder = PathBuf::from("exports");
+        OPENED.with(|o| o.borrow_mut().clear());
+        app.open_toast_folder(&folder);
+        assert_eq!(
+            OPENED.with(|o| o.borrow().clone()),
+            std::slice::from_ref(&folder)
+        );
+        assert!(app.toasts.is_empty());
+
+        app.io.open_folder = cannot_open;
+        app.open_toast_folder(&folder);
+        assert_eq!(app.toasts.len(), 1, "an error toast");
+    }
+
     #[test]
     fn events_reach_the_model_and_notices_become_toasts() {
         let (mut app, tx) = test_app(temp_dir("events"));
@@ -2532,7 +2576,7 @@ mod tests {
         let (w, h) = (WINDOW_MIN_W, WINDOW_MIN_H);
         let (mut app, _tx) = test_app(temp_dir("toast-inset"));
         let toast_rect = |ctx: &egui::Context| {
-            egui::AreaState::load(ctx, crate::infra::toast::area_id())
+            egui::AreaState::load(ctx, worker_ui::toast::area_id())
                 .unwrap()
                 .rect()
         };
@@ -2570,6 +2614,142 @@ mod tests {
             h - inset
         );
         assert!(rect.max.x <= w, "{rect:?}");
+    }
+
+    /// With a tab open, toasts keep clear of the hex dump when the window has room above it.
+    #[test]
+    fn toasts_keep_clear_of_the_hex_dump() {
+        let ctx = egui::Context::default();
+        crate::infra::fonts::install(&ctx);
+        let (w, h) = (1100.0, 720.0);
+        let (mut app, _tx) = test_app(temp_dir("toast-dump"));
+        let udp = open(&mut app, udp_kind());
+        opened(&mut app, udp);
+        app.toasts
+            .push(ToastLevel::Error, "e".into(), Some("detail".into()), None);
+        for _ in 0..3 {
+            frame_sized(&ctx, &mut app, w, h);
+        }
+        assert_eq!(app.toast_avoid.len(), 1, "the dump of the open tab");
+        let dump = app.toast_avoid[0];
+        assert!(dump.height() > 20.0, "{dump:?}");
+        let rect = egui::AreaState::load(&ctx, worker_ui::toast::area_id())
+            .unwrap()
+            .rect();
+        assert!(rect.max.y <= dump.top() + 0.5, "{rect:?} above {dump:?}");
+    }
+
+    /// Folded to its header, the hex dump keeps its header row clear of toasts: the header is
+    /// avoided, and toasts stay above it (ARCHITECTURE §12.9).
+    #[test]
+    fn a_folded_hex_dump_keeps_its_header_clear() {
+        let ctx = egui::Context::default();
+        crate::infra::fonts::install(&ctx);
+        let (w, h) = (1100.0, 720.0);
+        let (mut app, _tx) = test_app(temp_dir("toast-dump-folded"));
+        let udp = open(&mut app, udp_kind());
+        opened(&mut app, udp);
+        let dump = egui::Id::unique(("sockworker_log_dump", udp.0));
+        let mut state =
+            egui::collapsing_header::CollapsingState::load_with_default_open(&ctx, dump, true);
+        state.set_open(false);
+        state.store(&ctx);
+        app.toasts
+            .push(ToastLevel::Error, "e".into(), Some("detail".into()), None);
+        for _ in 0..3 {
+            frame_sized(&ctx, &mut app, w, h);
+        }
+        assert_eq!(app.toast_avoid.len(), 1, "the dump's header row");
+        let header = app.toast_avoid[0];
+        let bars_top = h - app.bottom_inset;
+        assert!(
+            header.height() > 10.0 && header.height() < 40.0,
+            "one row: {header:?}"
+        );
+        assert!(
+            header.bottom() <= bars_top && header.bottom() > bars_top - 20.0,
+            "{header:?} just above the bars at {bars_top}"
+        );
+        let rect = egui::AreaState::load(&ctx, worker_ui::toast::area_id())
+            .unwrap()
+            .rect();
+        assert!(
+            rect.max.y <= header.top() + 0.5,
+            "{rect:?} above {header:?}"
+        );
+    }
+
+    /// An error toast that comes while the new-session window is open keeps clear of the window,
+    /// and above all of its [Cancel] [Open] row (the toast is drawn over the windows).
+    #[test]
+    fn a_toast_keeps_clear_of_the_new_session_window() {
+        let _lang = i18n::set_lang_test_lock();
+        i18n::set_lang(i18n::Lang::Ko);
+        let ctx = egui::Context::default();
+        crate::infra::fonts::install(&ctx);
+        crate::infra::theme::apply(&ctx, settings::ThemeSetting::Light);
+        let (w, h) = (1100.0, 720.0);
+        let (mut app, _tx) = test_app(temp_dir("toast-dialog"));
+        let client = open(&mut app, client_kind());
+        opened(&mut app, client);
+        act(&mut app, Action::NewSessionDialog);
+        app.toasts.push_with_hint(
+            ToastLevel::Error,
+            i18n::t("error.connect_refused").to_owned(),
+            Some(i18n::t("toast.hint_connect_refused").to_owned()),
+            Some(
+                "connect 127.0.0.1:5001: No connection could be made because the target machine \
+                 actively refused it. (os error 10061)"
+                    .into(),
+            ),
+        );
+        let mut out = frame_sized(&ctx, &mut app, w, h);
+        for _ in 0..12 {
+            out = frame_sized(&ctx, &mut app, w, h);
+        }
+        assert!(app.new_session_open);
+        let window = egui::AreaState::load(
+            &ctx,
+            worker_ui::dialog::Dialog::new("sockworker_new_session", "", 0.0).id(),
+        )
+        .expect("the new-session window")
+        .rect();
+        // The bottom row: from the top of [Cancel] and [Open] down to the window's bottom, across
+        // the window.
+        let (open_text, cancel_text) = (i18n::t("session.open"), i18n::t("session.cancel"));
+        let row_top = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t)
+                    if (t.galley.text().ends_with(open_text) || t.galley.text() == cancel_text)
+                        && window.contains(t.pos) =>
+                {
+                    Some(t.pos.y)
+                }
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            row_top.is_finite() && row_top > window.center().y,
+            "{row_top} in {window:?}"
+        );
+        let row = egui::Rect::from_min_max(
+            egui::pos2(window.left(), row_top - 4.0),
+            window.right_bottom(),
+        );
+        let toast = egui::AreaState::load(&ctx, worker_ui::toast::area_id())
+            .unwrap()
+            .rect();
+        assert!(toast.height() > 40.0, "{toast:?}");
+        let covered = |r: egui::Rect| {
+            let i = toast.intersect(r);
+            i.width() > 0.0 && i.height() > 0.0
+        };
+        assert!(!covered(row), "{toast:?} covers the bottom row {row:?}");
+        // There is room above the window: the toast covers none of it.
+        assert!(!covered(window), "{toast:?} covers the window {window:?}");
+        i18n::set_lang(i18n::Lang::En);
     }
 
     #[test]

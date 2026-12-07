@@ -32,7 +32,7 @@ pub(crate) struct PingLink {
     /// The stop flag and the event gate. Its send queue is not used: a ping session takes no
     /// Sends.
     io: IoShared<()>,
-    /// Set once the thread has emitted Open.
+    /// Set just before the thread emits Open.
     opened: AtomicBool,
     /// The socket once the thread has opened it, for `close` to wake.
     socket: Mutex<Option<Arc<PingSocket>>>,
@@ -165,6 +165,10 @@ fn start(owner: &Owner, cfg: &PingConfig, link: &PingLink) -> Result<Option<Star
     if !link.keep(socket.clone()) {
         return Ok(None);
     }
+    // Open before Open is emitted: a Send the app makes once it has seen Open must find the
+    // session open (seen: NotConnected instead of BadTarget when this thread was preempted
+    // between the event and the flag).
+    link.opened.store(true, Ordering::SeqCst);
     let session = owner.session;
     link.io.gate.event(Event::SessionState {
         session,
@@ -173,7 +177,6 @@ fn start(owner: &Owner, cfg: &PingConfig, link: &PingLink) -> Result<Option<Star
         },
         at: SystemTime::now(),
     });
-    link.opened.store(true, Ordering::SeqCst);
     let mut interval = millis(cfg.interval_ms);
     if is_broadcast_or_multicast(to) && cfg.interval_ms < PING_INTERVAL_MS_BROADCAST_MIN {
         interval = millis(PING_INTERVAL_MS_BROADCAST_MIN);

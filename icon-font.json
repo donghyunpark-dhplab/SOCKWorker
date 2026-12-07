@@ -1,0 +1,30 @@
+{
+  "font": "crates/app/assets/lucide-subset.ttf",
+  "table": "crates/app/src/infra/lucide.gen.rs",
+  "licence": "crates/app/assets/LICENSE-lucide.txt",
+  "glyph_trait": "worker_ui::icons::IconGlyph",
+  "icons": [
+    ["Plus", "plus"],
+    ["Play", "play"],
+    ["Square", "square"],
+    ["X", "x"],
+    ["Settings", "settings"],
+    ["Info", "info"],
+    ["Unplug", "unplug"],
+    ["Send", "send"],
+    ["Repeat", "repeat"],
+    ["Pause", "pause"],
+    ["Trash2", "trash-2"],
+    ["FileOutput", "file-output"],
+    ["FolderOpen", "folder-open"],
+    ["Copy", "copy"],
+    ["ArrowDownToLine", "arrow-down-to-line"],
+    ["Funnel", "funnel"],
+    ["Server", "server"],
+    ["Monitor", "monitor"],
+    ["Radio", "radio"],
+    ["CircleCheck", "circle-check"],
+    ["TriangleAlert", "triangle-alert"],
+    ["CircleAlert", "circle-alert"]
+  ]
+}

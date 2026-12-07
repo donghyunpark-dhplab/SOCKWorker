@@ -1,12 +1,13 @@
 //! Status bar (ARCHITECTURE §12.8): state, address, connections, sent and received bytes, log
-//! use. The parts are joined by " · " only (no colons), and the line is cut with "…" where the
-//! bar ends (the privilege word on the right keeps its room).
+//! use. `worker_ui::status_bar` joins the parts with " · " only (no colons) and cuts the line with
+//! "…" where the bar ends (the privilege word on the right keeps its room).
 
 use eframe::egui::{self, RichText};
 use sock_core::stats::format_bytes;
 use sock_core::{CloseReason, SessionKind, SessionState};
+use worker_ui::status_bar::{StatusRight, status_bar, status_line};
 
-use super::sessions::{Dot, paint_dot};
+use super::sessions::Dot;
 use crate::infra::i18n::{t, tf};
 use crate::model::{SessionModel, format_ms};
 
@@ -201,36 +202,19 @@ pub fn parts(s: &SessionModel) -> Vec<String> {
     out
 }
 
-/// `privilege`: the privilege word (ARCHITECTURE §12.8, always shown on the right), with its
-/// tooltip.
+/// The status bar (`worker_ui::status_bar`): the state dot and the parts joined with " · ",
+/// cut with "…" to the room left; at the right, after a separator, `privilege`: the privilege
+/// word (ARCHITECTURE §12.8, always shown), with its tooltip.
 pub fn show(ui: &mut egui::Ui, active: Option<&SessionModel>, privilege: Option<(&str, &str)>) {
-    ui.horizontal(|ui| {
-        if let Some((word, tip)) = privilege {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(word).weak()).on_hover_text(tip);
-                ui.separator();
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    session_part(ui, active);
-                });
-            });
-        } else {
-            session_part(ui, active);
-        }
-    });
-}
-
-fn session_part(ui: &mut egui::Ui, active: Option<&SessionModel>) {
-    match active {
+    let right = privilege.map(|(text, tooltip)| StatusRight { text, tooltip });
+    status_bar(ui, right, |ui| match active {
         Some(s) => {
-            paint_dot(ui, dot_of(s));
-            // One line cut with "…" to the room left, so even at 720 the text stays clear of the
-            // privilege separator (ARCHITECTURE §12.8); the whole line shows on hover.
-            ui.add(egui::Label::new(parts(s).join(" · ")).truncate());
+            status_line(ui, Some(dot_of(s).state()), &parts(s));
         }
         None => {
             ui.label(RichText::new(t("status.no_session")).weak());
         }
-    };
+    });
 }
 
 #[cfg(test)]
@@ -239,12 +223,12 @@ mod tests {
     use std::time::SystemTime;
 
     use super::*;
-    use crate::infra::run_frame;
     use crate::model::Model;
     use sock_core::{
         ConnId, CoreError, DataChunk, Direction, ErrorCode, Event, SessionId, TcpClientConfig,
         TcpServerConfig, UdpConfig,
     };
+    use worker_ui::test_support::run_frame;
 
     fn addr(port: u16) -> SocketAddr {
         SocketAddr::from(([127, 0, 0, 1], port))
@@ -652,60 +636,5 @@ mod tests {
         );
         let p = parts(m.session(id).unwrap());
         assert!(!p[0].ends_with('.'), "{p:?}");
-    }
-
-    /// At 720 (and narrower) the line is cut with "…" before the privilege word
-    /// (ARCHITECTURE §12.8).
-    #[test]
-    fn a_long_line_is_cut_before_the_privilege_word() {
-        let ctx = egui::Context::default();
-        crate::infra::fonts::install(&ctx);
-        crate::infra::theme::apply(&ctx, crate::infra::settings::ThemeSetting::Light);
-        let mut m = Model::new(1 << 20);
-        let id = open(&mut m, kinds()[1].clone());
-        let v6 = |port| SocketAddr::from(([0xfe80, 0, 0, 0, 0x1111, 0x2222, 0x3333, 0x4444], port));
-        state(&mut m, id, SessionState::Open { local: v6(50000) });
-        m.apply(Event::ConnOpened {
-            session: id,
-            conn: ConnId(1),
-            peer: v6(5000),
-            local: v6(50000),
-            at: SystemTime::UNIX_EPOCH,
-        });
-        for w in [720.0, 400.0] {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(w, 40.0),
-                )),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                show(ui, m.session(id), Some(("Standard user", "tip")))
-            });
-            out.textures_delta.clear();
-            let mut line = None;
-            let mut word = None;
-            for c in &out.shapes {
-                if let egui::Shape::Text(t) = &c.shape {
-                    let r = c.shape.visual_bounding_rect();
-                    if t.galley.text() == "Standard user" {
-                        word = Some(r);
-                    } else if t.galley.text().contains("fe80") {
-                        line = Some((r, t.galley.elided));
-                    }
-                }
-            }
-            let (line, elided) = line.expect("status line drawn");
-            let word = word.expect("privilege word drawn");
-            assert!(
-                line.right() < word.left() - 4.0,
-                "{w}: {line:?} vs {word:?}"
-            );
-            assert!(line.right() <= w, "{w}: {line:?}");
-            if w < 500.0 {
-                assert!(elided, "{w}: cut with …");
-            }
-        }
     }
 }

@@ -6,8 +6,11 @@
 #
 # Requires: Rust (MSVC toolchain) with cargo, Node.js, Inno Setup 6. All must be installed;
 # cargo and node are looked up on PATH only.
-# Steps: rustflags environment check -> release build -> exe import check (no C runtime DLL)
-#        -> third-party notices check -> installer -> zip.
+# Steps: fetch dependencies (cargo fetch --locked) -> rustflags environment check
+#        -> release build -> exe import check (no C runtime DLL) -> third-party notices check
+#        -> installer -> zip. Only the fetch uses the network: after it CARGO_NET_OFFLINE=true is set
+#        for the rest of the script (also the cargo calls of the notices generator), and the build
+#        runs with --frozen (Cargo.lock as committed, no network).
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -70,7 +73,13 @@ if (-not $iscc) {
 }
 Write-Host "== ISCC: $iscc"
 
-# --- 1. Rustflags from the environment would replace .cargo\config.toml (+crt-static, ARCHITECTURE §17.1) ---
+# --- 1. Dependencies: download once, as Cargo.lock pins them (git dependencies included) ---
+Write-Host '== cargo fetch --locked'
+& $cargo fetch --locked
+if ($LASTEXITCODE -ne 0) { throw "cargo fetch failed (exit code $LASTEXITCODE)" }
+$env:CARGO_NET_OFFLINE = 'true'
+
+# --- 2. Rustflags from the environment would replace .cargo\config.toml (+crt-static, ARCHITECTURE §17.1) ---
 foreach ($var in @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS')) {
     $value = [Environment]::GetEnvironmentVariable($var)
     if (-not [string]::IsNullOrEmpty($value)) {
@@ -78,22 +87,22 @@ foreach ($var in @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS')) {
     }
 }
 
-# --- 2. Release build ---
-Write-Host '== cargo build -p sockworker --release --locked'
-& $cargo build -p sockworker --release --locked
+# --- 3. Release build (offline: everything was fetched in step 1) ---
+Write-Host '== cargo build -p sockworker --release --frozen'
+& $cargo build -p sockworker --release --frozen
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit code $LASTEXITCODE)" }
 
-# --- 3. The exe must not import the C runtime from DLLs (ARCHITECTURE §17.1) ---
+# --- 4. The exe must not import the C runtime from DLLs (ARCHITECTURE §17.1) ---
 Write-Host '== exe import check'
 & (Join-Path $PSScriptRoot 'check-imports.ps1') -Path 'target\release\sockworker.exe'
 if ($LASTEXITCODE -ne 0) { throw "exe import check failed (exit code $LASTEXITCODE)" }
 
-# --- 4. Third-party notices must be up to date ---
+# --- 5. Third-party notices must be up to date (its cargo calls are offline: CARGO_NET_OFFLINE) ---
 Write-Host '== third-party notices check'
 & $node scripts/gen-third-party-notices.mjs --check
 if ($LASTEXITCODE -ne 0) { throw "Third-party notices check failed (exit code $LASTEXITCODE)" }
 
-# --- 5. Files that go into the installer and the zip ---
+# --- 6. Files that go into the installer and the zip ---
 $shipped = @(
     'target\release\sockworker.exe',
     'LICENSE-MIT',
@@ -105,14 +114,14 @@ foreach ($rel in $shipped) {
     if (-not (Test-Path (Join-Path $root $rel))) { throw "Missing file: $rel" }
 }
 
-# --- 6. Installer ---
+# --- 7. Installer ---
 Write-Host '== Inno Setup'
 & $iscc "/DAppVersion=$version" 'installer\sockworker.iss'
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed (exit code $LASTEXITCODE)" }
 $setup = Join-Path $root "dist\SockWorker-$version-windows-x64-setup.exe"
 if (-not (Test-Path $setup)) { throw "Installer was not created: $setup" }
 
-# --- 7. Portable zip (one top-level folder SockWorker-<version>/ holding the files) ---
+# --- 8. Portable zip (one top-level folder SockWorker-<version>/ holding the files) ---
 # Entries are written with System.IO.Compression so that their names use "/" as the
 # separator (Compress-Archive in Windows PowerShell 5.1 can write "\", which breaks
 # extraction on other systems).

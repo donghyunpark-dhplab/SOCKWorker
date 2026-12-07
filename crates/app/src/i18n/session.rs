@@ -1,8 +1,8 @@
 //! Dictionary of the session screens: `toolbar.*`, `tab.*`, `session.*`, `send.*`, `status.*`,
 //! `settings.*` (ARCHITECTURE §13.3, §12).
 //!
-//! Wording follows ARCHITECTURE §1.4: 세션, 연결, 상대, 대상, 덩어리, 보내기, 로그
-//! (Session, Connection, Peer, Target, Chunk, Send, Log).
+//! Wording follows ARCHITECTURE §1.4 and the series glossary: 세션, 연결, 상대, 대상, N회, 보내기,
+//! 로그, 내보내기 (Session, Connection, Peer, Target, N chunks, Send, Log, Export).
 
 use super::Area;
 
@@ -66,7 +66,10 @@ pub const KO: &[(&str, &str)] = &[
     ("session.conns_closed", "세션이 닫혀 있습니다."),
     ("session.disconnect", "연결 끊기"),
     ("session.conn_local", "로컬 주소 {local}"),
-    ("session.conn_detail", "접속 {time} · 보냄 {tx} · 받음 {rx}"),
+    (
+        "session.conn_detail",
+        "연결됨 {time} · 보냄 {tx} · 받음 {rx}",
+    ),
     ("session.stats_title", "통계"),
     ("session.stats_tx", "보냄"),
     ("session.stats_rx", "받음"),
@@ -79,7 +82,7 @@ pub const KO: &[(&str, &str)] = &[
     ("session.connect_timeout", "연결 시간 제한"),
     ("session.nodelay", "TCP_NODELAY (Nagle 끄기)"),
     ("session.bind", "바인드 주소"),
-    ("session.max_clients", "최대 접속 수"),
+    ("session.max_clients", "최대 연결 수"),
     ("session.broadcast", "브로드캐스트 허용"),
     (
         "session.firewall_hint",
@@ -115,7 +118,7 @@ pub const KO: &[(&str, &str)] = &[
     ("session.open_blocked", "지금은 열 수 없습니다: {reason}"),
     (
         "session.bind_hint",
-        "127.0.0.1은 이 PC 안에서만 접속됩니다. 다른 기기에서 접속하려면 0.0.0.0.",
+        "127.0.0.1은 이 PC 안에서만 연결됩니다. 다른 기기에서 연결하려면 0.0.0.0을 쓰세요.",
     ),
     ("session.kind_needs_admin", "관리자 권한 필요"),
     ("session.kind_needs_cap", "CAP_NET_RAW 권한 필요"),
@@ -174,8 +177,8 @@ pub const KO: &[(&str, &str)] = &[
         "서버 인증서를 믿을 수 있는 곳에서 발급했는지, 호스트 이름과 맞는지 확인합니다. 시스템은 OS의 인증서 저장소, 파일은 고른 PEM 파일을 씁니다.",
     ),
     // session: log file
-    ("session.log_saved", "로그를 저장했습니다."),
-    ("session.log_save_failed", "로그를 저장하지 못했습니다."),
+    ("session.log_saved", "로그를 내보냈습니다."),
+    ("session.log_save_failed", "로그를 내보내지 못했습니다."),
     // send bar
     ("send.target", "대상"),
     ("send.target_all", "모든 연결"),
@@ -200,12 +203,10 @@ pub const KO: &[(&str, &str)] = &[
     ("send.le_crlf", "CRLF"),
     (
         "send.input_hint_text",
-        "보낼 텍스트 (\\r \\n \\t \\0 \\\\ \\xNN) · Enter 보내기 · ↑↓ 보낸 기록",
+        "보낼 텍스트 (\\r \\n \\t \\0 \\\\ \\xNN)",
     ),
-    (
-        "send.input_hint_hex",
-        "보낼 16진 (예: 48 65 6C 6C 6F) · Enter 보내기 · ↑↓ 보낸 기록",
-    ),
+    ("send.input_hint_hex", "보낼 16진 (예: 48 65 6C 6C 6F)"),
+    ("send.input_tip", "Enter 보내기 · ↑↓ 보낸 기록"),
     ("send.send", "보내기"),
     ("send.send_tip", "보내기 (Enter)"),
     ("send.not_open", "세션이 열려 있을 때만 보낼 수 있습니다."),
@@ -283,16 +284,16 @@ pub const KO: &[(&str, &str)] = &[
     ),
     ("settings.data_folder", "데이터 폴더 열기"),
     // Extended kinds (ARCHITECTURE §12.7): send bar
-    ("send.err_raw_remote_empty", "대상 주소를 입력하세요."),
+    ("send.err_raw_remote_empty", "목적지 주소를 입력하세요."),
     (
         "send.err_raw_remote",
-        "대상 주소는 포트 없는 IP 주소입니다 (예: 127.0.0.1, ::1).",
+        "목적지 주소는 포트 없는 IP 주소입니다 (예: 127.0.0.1, ::1).",
     ),
     (
         "send.err_not_sendable",
         "이 세션은 데이터를 보내지 않습니다.",
     ),
-    ("send.raw_dest", "대상 주소"),
+    ("send.raw_dest", "목적지 주소"),
     ("send.raw_dest_tip", "보낼 IP 패킷의 목적지 주소입니다."),
     (
         "send.raw_hint_v4",
@@ -495,7 +496,7 @@ pub const KO: &[(&str, &str)] = &[
         "session.appimage_hint",
         "AppImage에서는 setcap이 적용되지 않습니다. deb 패키지로 설치해 쓰세요.",
     ),
-    ("session.pcap_nothing", "저장할 패킷이 없습니다."),
+    ("session.pcap_nothing", "내보낼 패킷이 없습니다."),
     ("session.pcap_skipped", "IP가 아니라 빠진 프레임: {count}"),
 ];
 
@@ -665,8 +666,8 @@ pub const EN: &[(&str, &str)] = &[
         "Checks that the server certificate comes from a trusted issuer and matches the host name. System uses the OS certificate store, File the PEM file you give.",
     ),
     // session: log file
-    ("session.log_saved", "Log saved."),
-    ("session.log_save_failed", "Could not save the log."),
+    ("session.log_saved", "Log exported."),
+    ("session.log_save_failed", "Could not export the log."),
     // send bar
     ("send.target", "Target"),
     ("send.target_all", "All connections"),
@@ -688,12 +689,10 @@ pub const EN: &[(&str, &str)] = &[
     ("send.le_crlf", "CRLF"),
     (
         "send.input_hint_text",
-        "Text to send (\\r \\n \\t \\0 \\\\ \\xNN) · Enter sends · ↑↓ history",
+        "Text to send (\\r \\n \\t \\0 \\\\ \\xNN)",
     ),
-    (
-        "send.input_hint_hex",
-        "Hex to send (e.g. 48 65 6C 6C 6F) · Enter sends · ↑↓ history",
-    ),
+    ("send.input_hint_hex", "Hex to send (e.g. 48 65 6C 6C 6F)"),
+    ("send.input_tip", "Enter sends · ↑↓ history"),
     ("send.send", "Send"),
     ("send.send_tip", "Send (Enter)"),
     (
@@ -894,7 +893,7 @@ pub const EN: &[(&str, &str)] = &[
     ("session.ping_interval", "Interval"),
     ("session.ping_count", "Count"),
     ("session.ping_count_hint", "0 = until closed"),
-    ("session.ping_timeout", "Reply time limit"),
+    ("session.ping_timeout", "Reply timeout"),
     ("session.ping_size", "Data size"),
     ("session.ping_df", "Don't fragment (DF, IPv4 only)"),
     ("session.raw_protocol", "Protocol number"),
@@ -1001,6 +1000,6 @@ pub const EN: &[(&str, &str)] = &[
         "session.appimage_hint",
         "setcap does not apply to an AppImage. Install the deb package instead.",
     ),
-    ("session.pcap_nothing", "There are no packets to save."),
+    ("session.pcap_nothing", "There are no packets to export."),
     ("session.pcap_skipped", "Frames left out (not IP): {count}"),
 ];

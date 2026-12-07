@@ -3,9 +3,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use eframe::egui::{
-    self, Align, Color32, Layout, Rect, RichText, Sense, TextStyle, TextWrapMode, WidgetText, vec2,
-};
+use eframe::egui::{self, Color32, Rect, RichText, TextStyle, TextWrapMode, WidgetText, vec2};
 use sock_core::addr::{AddrError, parse_ip, parse_port, validate_host};
 use sock_core::limits::{
     CONNECT_TIMEOUT_MS_MAX, CONNECT_TIMEOUT_MS_MIN, MAX_CLIENTS_MAX, MAX_CLIENTS_MIN, TTL_MAX,
@@ -15,20 +13,26 @@ use sock_core::{
     CaptureSource, CloseReason, IpFamily, SessionId, SessionKind, SessionState, TcpClientConfig,
     TcpServerConfig, TlsClientConfig, TlsServerConfig, UdpConfig,
 };
+use worker_ui::dialog::{
+    Answer, ConfirmTexts, Dialog, DialogBody, DialogButtons, confirm, right_row,
+};
+use worker_ui::fold::Fold;
+use worker_ui::icons::{
+    ICON_MEDIUM, ICON_SMALL, ICON_TEXT_GAP, ICON_XLARGE, icon_label, icon_text,
+};
+use worker_ui::tabs::{TAB_MAX_WIDTH, Tab, tab_strip};
+use worker_ui::widgets::{
+    Choice, FormGrid, StateColor, icon_only_button, primary_button, segmented, segmented_grid,
+    state_color, text_input, text_width,
+};
 
 use super::Action;
 use super::new_kinds::{self, ExtForm, SessionEnv};
 use super::send::Texts;
 use super::status::count_key;
-use crate::consts::{ICON_BUTTON, ICON_BUTTON_SMALL, ICON_EMPTY, ICON_INLINE, ICON_INLINE_SMALL};
 use crate::infra::i18n::t;
-use crate::infra::icons::{Icon, icon_label, icon_text};
+use crate::infra::icons::Icon;
 use crate::infra::settings::Settings;
-use crate::infra::theme::{self, CORNER_RADIUS};
-use crate::infra::widgets::{
-    Choice, FormGrid, StateColor, icon_only_button, primary_button, segmented, segmented_grid,
-    state_color, text_input, text_width,
-};
 use crate::model::{Model, SessionModel};
 
 // ---------------------------------------------------------------------------------------------
@@ -145,25 +149,24 @@ impl Dot {
     }
 
     /// Green open, yellow opening, gray closed, red failed (ARCHITECTURE §12.2).
-    pub fn color(self) -> Color32 {
-        state_color(match self {
+    pub fn state(self) -> StateColor {
+        match self {
             Dot::Open => StateColor::Green,
             Dot::Opening => StateColor::Yellow,
             Dot::Closed => StateColor::Gray,
             Dot::Failed => StateColor::Red,
-        })
+        }
+    }
+
+    /// The dot's colour: the state colour of [`Dot::state`].
+    pub fn color(self) -> Color32 {
+        state_color(self.state())
     }
 }
 
-/// Side of the square a state dot is painted in.
-const DOT_SIDE: f32 = ICON_INLINE_SMALL * 0.75;
-
-/// A filled circle (the dot is painted, not an icon; ARCHITECTURE §13.4).
+/// A filled circle in a square of `DOT_SIDE` (painted, not an icon; ARCHITECTURE §13.4).
 pub fn paint_dot(ui: &mut egui::Ui, dot: Dot) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(DOT_SIDE, DOT_SIDE), Sense::hover());
-    ui.painter()
-        .circle_filled(rect.center(), DOT_SIDE * 0.4, dot.color());
-    response
+    worker_ui::widgets::paint_dot(ui, dot.state())
 }
 
 pub(super) fn is_closed(s: &SessionModel) -> bool {
@@ -180,12 +183,12 @@ pub(super) fn is_closed(s: &SessionModel) -> bool {
 pub fn toolbar(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) {
     let active = model.active.and_then(|id| model.session(id));
     ui.horizontal(|ui| {
-        let new = icon_label(ui, Icon::Plus, ICON_INLINE, t("toolbar.new"));
+        let new = icon_label(ui, Icon::Plus, ICON_SMALL, t("toolbar.new"));
         if ui.button(new).on_hover_text(t("toolbar.new_tip")).clicked() {
             actions.push(Action::NewSessionDialog);
         }
 
-        let open = icon_label(ui, Icon::Play, ICON_INLINE, t("toolbar.open"));
+        let open = icon_label(ui, Icon::Play, ICON_SMALL, t("toolbar.open"));
         let can_open = active.is_some_and(is_closed);
         let r = ui
             .add_enabled(can_open, egui::Button::new(open))
@@ -197,7 +200,7 @@ pub fn toolbar(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) {
             actions.push(Action::Reopen(s.id));
         }
 
-        let close = icon_label(ui, Icon::X, ICON_INLINE, t("toolbar.close"));
+        let close = icon_label(ui, Icon::X, ICON_SMALL, t("toolbar.close"));
         let can_close = active.is_some_and(|s| !is_closed(s));
         let r = ui
             .add_enabled(can_close, egui::Button::new(close))
@@ -210,10 +213,10 @@ pub fn toolbar(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) {
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icon_only_button(ui, Icon::Info, ICON_BUTTON, t("toolbar.about")).clicked() {
+            if icon_only_button(ui, Icon::Info, ICON_MEDIUM, t("toolbar.about")).clicked() {
                 actions.push(Action::ShowAbout);
             }
-            if icon_only_button(ui, Icon::Settings, ICON_BUTTON, t("toolbar.settings")).clicked() {
+            if icon_only_button(ui, Icon::Settings, ICON_MEDIUM, t("toolbar.settings")).clicked() {
                 actions.push(Action::ShowSettings);
             }
         });
@@ -224,159 +227,53 @@ pub fn toolbar(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) {
 // Tabs and the empty screen
 // ---------------------------------------------------------------------------------------------
 
-/// Where the tab strip and its tabs ended up. Only the tests read the fields (the app draws and
-/// moves on), hence the `dead_code` allowances.
+/// Where the tab strip and its tabs ended up (`worker_ui::tabs::TabStrip`). Only the tests read
+/// the fields (the app draws and moves on), hence the `dead_code` allowances.
 pub struct TabsLayout {
-    /// The whole strip, scroll bar included.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub outer: egui::Rect,
-    /// The part that shows tabs (without the scroll bar).
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub inner: egui::Rect,
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub offset_x: f32,
     /// One rectangle per tab, in model order, in screen coordinates.
     #[cfg_attr(not(test), allow(dead_code))]
     pub tabs: Vec<egui::Rect>,
 }
 
-/// The session tabs in a horizontal scroll strip (ARCHITECTURE §12.2):
-/// - a new or newly active tab is scrolled into view (the last tab scrolled to is kept in egui
-///   memory, so it happens once per change);
-/// - the vertical mouse wheel scrolls the strip sideways;
-/// - the scroll bar has its own space under the tabs instead of floating over their text, and it
-///   (with its space) is there only while the tabs overflow the strip.
+/// The session tabs (ARCHITECTURE §12.2), drawn by `worker_ui::tabs::tab_strip`: one mark per tab,
+/// as wide as the name up to the crate's default maximum width (longer names end in "…"), the
+/// kind icon in the name's colour, scrolled by whole tabs with the bar only while they overflow. A
+/// click on a tab selects it; its close button removes it.
 pub fn tabs(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) -> TabsLayout {
-    let memo = egui::Id::unique("sockworker_tabs_scrolled_to");
-    let scrolled_to: Option<SessionId> = ui.data(|d| d.get_temp(memo)).flatten();
-    let scroll_to = model.active.filter(|a| Some(*a) != scrolled_to);
-    let scope = ui.scope(|ui| {
-        ui.style_mut().always_scroll_the_only_direction = true;
-        let mut bar = egui::style::ScrollStyle::solid();
-        // Show the handle a little even without the pointer, so more tabs are hinted at.
-        bar.dormant_handle_opacity = 0.4;
-        ui.spacing_mut().scroll = bar;
-        egui::ScrollArea::horizontal()
-            .id_salt("sockworker_tabs")
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let mut rects = Vec::with_capacity(model.sessions.len());
-                    for s in &model.sessions {
-                        let r = tab(ui, s, model.active == Some(s.id), actions);
-                        if scroll_to == Some(s.id) {
-                            r.scroll_to_me(None);
-                        }
-                        rects.push(r.rect);
-                    }
-                    rects
-                })
-                .inner
-            })
-    });
-    if scroll_to.is_some() {
-        ui.data_mut(|d| d.insert_temp(memo, scroll_to));
-    }
-    let out = scope.inner;
-    TabsLayout {
-        outer: scope.response.rect,
-        inner: out.inner_rect,
-        offset_x: out.state.clamped_offset().x,
-        tabs: out.inner,
-    }
-}
-
-/// Widest a tab gets (ARCHITECTURE §12.2); a longer name ends in "…" and shows whole on hover.
-pub const TAB_MAX_W: f32 = 240.0;
-/// Horizontal inner margin of a tab.
-const TAB_PAD_X: i8 = 6;
-
-/// One tab (ARCHITECTURE §12.2): one mark only. The active tab is filled with the accent and its
-/// name is in the accent text color; the others are flat (no border), with the hover fill under the
-/// mouse. Dot, kind icon, name (as wide as it is, at most `TAB_MAX_W` for the whole tab), and the
-/// icon-only close button. A click anywhere on the tab but the close button selects it.
-fn tab(
-    ui: &mut egui::Ui,
-    s: &SessionModel,
-    active: bool,
-    actions: &mut Vec<Action>,
-) -> egui::Response {
-    let name = session_tab_name(s);
-    let pal = theme::palette(ui.visuals());
-    let hover_fill = ui.visuals().widgets.hovered.weak_bg_fill;
-    let name_color = if active {
-        pal.accent_text
-    } else {
-        ui.visuals().widgets.inactive.text_color()
-    };
-    let icon = icon_text(kind_icon(&s.kind), ICON_INLINE_SMALL);
-    // What the name leaves of TAB_MAX_W: margins, dot, kind icon, close button and the gaps.
-    let gap = ui.spacing().item_spacing.x;
-    let pad = ui.spacing().button_padding;
-    let glyph_w = |text: RichText| {
-        egui::WidgetText::from(text)
-            .into_galley(
-                ui,
-                Some(egui::TextWrapMode::Extend),
-                f32::INFINITY,
-                egui::TextStyle::Body,
-            )
-            .size()
-            .x
-    };
-    let icon_w = glyph_w(icon.clone());
-    // As `icon_only_button` sizes it: the glyph and the button padding, at least a square.
-    let close_w = (glyph_w(icon_text(Icon::X, ICON_BUTTON_SMALL)) + 2.0 * pad.x)
-        .max(ICON_BUTTON_SMALL + 2.0 * pad.y);
-    let fixed = 2.0 * f32::from(TAB_PAD_X) + DOT_SIDE + icon_w + close_w + 3.0 * gap;
-    let name_max = (TAB_MAX_W - fixed).floor();
-    let elided = text_width(ui, &name, egui::TextStyle::Body) > name_max;
-
-    let builder = egui::UiBuilder::new()
-        .id_salt(("sockworker_tab", s.id.0))
-        .sense(Sense::click());
-    let scope = ui.scope_builder(builder, |ui| {
-        let fill = if active {
-            pal.accent_fill
-        } else if ui.response().hovered() {
-            hover_fill
-        } else {
-            Color32::TRANSPARENT
-        };
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(TAB_PAD_X, 2))
-            .corner_radius(CORNER_RADIUS)
-            .fill(fill)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    paint_dot(ui, super::status::dot_of(s))
-                        .on_hover_text(super::status::state_text(s));
-                    ui.label(icon).on_hover_text(t(kind_key(&s.kind)));
-                    ui.scope(|ui| {
-                        ui.set_max_width(name_max);
-                        ui.add(
-                            egui::Label::new(RichText::new(name.as_str()).color(name_color))
-                                .truncate()
-                                .selectable(false)
-                                .show_tooltip_when_elided(false),
-                        );
-                    });
-                    if icon_only_button(ui, Icon::X, ICON_BUTTON_SMALL, t("session.tab_close"))
-                        .clicked()
-                    {
-                        actions.push(Action::RemoveTab(s.id));
-                    }
-                });
-            });
-    });
-    let mut response = scope.response;
-    if elided {
-        response = response.on_hover_text(name.as_str());
-    }
-    if response.clicked() && !active {
+    let names: Vec<String> = model.sessions.iter().map(session_tab_name).collect();
+    let states: Vec<String> = model
+        .sessions
+        .iter()
+        .map(super::status::state_text)
+        .collect();
+    let list: Vec<Tab<'_>> = model
+        .sessions
+        .iter()
+        .zip(names.iter().zip(&states))
+        .map(|(s, (name, state))| {
+            Tab::new(name)
+                .icon(kind_icon(&s.kind), Some(t(kind_key(&s.kind))))
+                .state(super::status::dot_of(s).state(), Some(state))
+        })
+        .collect();
+    let active = model
+        .active
+        .and_then(|a| model.sessions.iter().position(|s| s.id == a));
+    let strip = tab_strip(
+        ui,
+        "sockworker_tabs",
+        &list,
+        active,
+        TAB_MAX_WIDTH,
+        t("session.tab_close"),
+    );
+    if let Some(s) = strip.selected.and_then(|i| model.sessions.get(i)) {
         actions.push(Action::SelectTab(s.id));
     }
-    response
+    if let Some(s) = strip.closed.and_then(|i| model.sessions.get(i)) {
+        actions.push(Action::RemoveTab(s.id));
+    }
+    TabsLayout { tabs: strip.tabs }
 }
 
 /// No tabs: a hint in the middle and a new-session button.
@@ -384,12 +281,12 @@ pub fn empty(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     let weak = ui.visuals().weak_text_color();
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.3).max(8.0));
-        ui.label(icon_text(Icon::Monitor, ICON_EMPTY).color(weak));
+        ui.label(icon_text(Icon::Monitor, ICON_XLARGE).color(weak));
         ui.add_space(6.0);
         ui.label(t("session.empty"));
         ui.label(RichText::new(t("session.empty_hint")).color(weak));
         ui.add_space(10.0);
-        let new = icon_label(ui, Icon::Plus, ICON_INLINE, t("toolbar.new"));
+        let new = icon_label(ui, Icon::Plus, ICON_SMALL, t("toolbar.new"));
         if ui.button(new).on_hover_text(t("toolbar.new_tip")).clicked() {
             actions.push(Action::NewSessionDialog);
         }
@@ -400,12 +297,9 @@ pub fn empty(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
 // New-session window
 // ---------------------------------------------------------------------------------------------
 
-/// Width of the new-session window (ARCHITECTURE §12.3). Its height follows the content.
+/// Width of the new-session window (ARCHITECTURE §12.3). Its height follows the content
+/// (`worker_ui::dialog::Dialog`).
 pub const NEW_SESSION_W: f32 = 560.0;
-/// Room kept free above and below the window when its body has to scroll (a small app window).
-const NEW_SESSION_SCREEN_MARGIN: f32 = 12.0;
-/// The window's height besides its scrolling body (title, kinds, bottom row) until measured.
-const NEW_SESSION_CHROME_GUESS: f32 = 200.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KindChoice {
@@ -913,7 +807,7 @@ pub fn reopen_foreign_window(ctx: &egui::Context, id: SessionId, actions: &mut V
             );
             ui.add_space(8.0);
             right_row(ui, |ui| {
-                if primary_button(ui, true, t("session.raw_foreign_reopen_without")).clicked() {
+                if primary_button(ui, None, t("session.raw_foreign_reopen_without")).clicked() {
                     actions.push(Action::ReopenRaw {
                         id,
                         allow_foreign: false,
@@ -932,18 +826,23 @@ pub fn reopen_foreign_window(ctx: &egui::Context, id: SessionId, actions: &mut V
         });
 }
 
-/// A row of buttons at the right of the window, the first one added rightmost (ARCHITECTURE §12.3:
-/// [Cancel] [primary]). Only one row high.
-fn right_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), add)
-            .inner
-    })
-    .inner
+/// The frame of the new-session window (`worker_ui::dialog::Dialog`): `NEW_SESSION_W` wide, its
+/// content as wide as the window's frame leaves; as tall as its content; [Cancel] [Open] at the
+/// right of the bottom row.
+fn new_session_dialog(ctx: &egui::Context, tx: Texts) -> Dialog<'static> {
+    let frame = egui::Frame::window(&ctx.global_style());
+    let content_w = NEW_SESSION_W - frame.total_margin().sum().x;
+    Dialog::new(
+        "sockworker_new_session",
+        tx.t("session.new_title"),
+        content_w,
+    )
 }
 
+/// The window's id (egui keeps its place and size under it).
+#[cfg(test)]
 fn new_session_window_id() -> egui::Id {
-    egui::Id::unique("sockworker_new_session")
+    new_session_dialog(&egui::Context::default(), Texts::Current).id()
 }
 
 /// Where the parts of the new-session window ended up, in screen coordinates. Only the tests read
@@ -977,7 +876,14 @@ pub struct NewSessionLayout {
     /// The input column of every form row, in screen order, with the row's label key.
     #[cfg_attr(not(test), allow(dead_code))]
     pub inputs: Vec<(&'static str, Rect)>,
+    /// The text field of every text row, in screen order, with the row's label key.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub edits: Vec<(&'static str, Rect)>,
+    /// The unit slot of every row that has a unit, with the row's label key.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub units: Vec<(&'static str, Rect)>,
     /// The visible height of the scrolling body.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub body_h: f32,
     /// The body is taller than its visible height (it scrolls).
     #[cfg_attr(not(test), allow(dead_code))]
@@ -988,14 +894,6 @@ impl NewSessionLayout {
     fn control(&mut self, name: &'static str, rect: Rect) {
         self.controls.push((name, rect));
     }
-}
-
-/// What the user did in the window this frame.
-#[derive(Clone, Copy, Debug, Default)]
-struct Outcome {
-    opened: bool,
-    cancelled: bool,
-    restart: bool,
 }
 
 /// "Restart as administrator": at once when no tab is open, otherwise after a confirmation
@@ -1014,11 +912,12 @@ pub(super) fn restart_step(tabs: usize) -> RestartStep {
     }
 }
 
-/// The new-session window. Opening pushes `Action::OpenSession` and closes the window.
+/// The new-session window (`worker_ui::dialog::Dialog`). Opening pushes `Action::OpenSession` and
+/// closes the window.
 ///
-/// `left_top` is the window's place while it is open (the app sets it to `None` when it opens the
-/// window). The window is centered when it opens, then its left top corner stays put when error
-/// texts make it taller or shorter (ARCHITECTURE §12.3).
+/// The window is centered when it opens, then its left top corner stays put when error texts make
+/// it taller or shorter (ARCHITECTURE §12.3); the dialog keeps its place while it is open and
+/// forgets it when it closes, so the app calls this every frame, open or not.
 ///
 /// `open_sessions`: the number of tabs (closed ones too), for the "restart as administrator"
 /// confirmation (ARCHITECTURE §12.3).
@@ -1026,19 +925,10 @@ pub fn new_session_window(
     ctx: &egui::Context,
     form: &mut NewSessionForm,
     open: &mut bool,
-    left_top: &mut Option<egui::Pos2>,
     open_sessions: usize,
     actions: &mut Vec<Action>,
 ) {
-    new_session_window_in(
-        ctx,
-        Texts::Current,
-        form,
-        open,
-        left_top,
-        open_sessions,
-        actions,
-    );
+    new_session_window_in(ctx, Texts::Current, form, open, open_sessions, actions);
 }
 
 fn new_session_window_in(
@@ -1046,77 +936,68 @@ fn new_session_window_in(
     tx: Texts,
     form: &mut NewSessionForm,
     open: &mut bool,
-    left_top: &mut Option<egui::Pos2>,
     open_sessions: usize,
     actions: &mut Vec<Action>,
 ) -> NewSessionLayout {
     let mut layout = NewSessionLayout::default();
-    if !*open {
+    // "Open" is off while a field is wrong or the kind cannot be opened here, and says why on
+    // hover (ARCHITECTURE §12.3). The form as it stood at the start of the frame decides; the
+    // click is checked again below with the form as drawn.
+    let why = open_blocked(tx, form);
+    let buttons = DialogButtons::new(tx.t("session.open"), tx.t("session.cancel"))
+        .icon(Icon::Play)
+        .blocked(why.as_deref());
+    let shown = new_session_dialog(ctx, tx).show_with_header(ctx, open, &buttons, |ui, body| {
+        form_ui(ui, body, tx, form, actions, &mut layout)
+    });
+    let Some(shown) = shown else {
         form.restart_asking = false;
         return layout;
-    }
-    let id = new_session_window_id();
-    // The centered place is right only when it was computed from the window's real size: the size
-    // egui remembers (from its first pass, or from the last time the window was open) must still
-    // be the size the window has now.
-    let size_before = egui::AreaState::load(ctx, id).and_then(|s| s.size);
-    // The height follows the content; only a small app window makes the body scroll
-    // (ARCHITECTURE §12.3). The window's other parts were measured in the last frame.
-    let chrome_id = id.with("chrome");
-    let chrome: f32 = ctx
-        .data(|d| d.get_temp(chrome_id))
-        .unwrap_or(NEW_SESSION_CHROME_GUESS);
-    let screen_h = ctx.content_rect().height();
-    let body_max_h = (screen_h - 2.0 * NEW_SESSION_SCREEN_MARGIN - chrome).max(60.0);
-
-    let mut keep_open = true;
-    let mut outcome = Outcome::default();
-    let window = egui::Window::new(tx.t("session.new_title"))
-        .id(id)
-        .open(&mut keep_open)
-        .collapsible(false)
-        .resizable(false)
-        .movable(false)
-        .min_width(NEW_SESSION_W)
-        .max_width(NEW_SESSION_W);
-    let window = match *left_top {
-        Some(pos) => window.current_pos(pos),
-        None => window.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]),
     };
-    let shown = window.show(ctx, |ui| {
-        outcome = form_ui(ui, tx, form, body_max_h, actions, &mut layout);
-    });
-    layout.window = shown.as_ref().map(|r| r.response.rect);
-    if let Some(rect) = layout.window {
-        let measured = (rect.height() - layout.body_h).max(0.0);
-        ctx.data_mut(|d| d.insert_temp(chrome_id, measured));
-    }
-    if left_top.is_none()
-        && let Some(r) = shown
-        && let Some(before) = size_before
-        && (r.response.rect.size() - before).length() < 0.5
-    {
-        *left_top = Some(r.response.rect.min);
-    }
+    layout.window = Some(shown.window);
+    layout.body_h = shown.body.height();
+    layout.scrolls = shown.scrolls;
+    layout.parts.push(("open", shown.primary));
+    layout.control("cancel", shown.cancel);
 
-    if outcome.restart {
+    if shown.inner {
         match restart_step(open_sessions) {
             RestartStep::Now => actions.push(Action::RestartElevated),
             RestartStep::Ask => form.restart_asking = true,
         }
     }
-    if form.restart_asking {
+    match shown.answer {
+        Some(Answer::Primary) => match form.build() {
+            Ok(kind) if new_kinds::open_block(tx, form).is_none() => {
+                actions.push(Action::OpenSession(kind));
+            }
+            // Changed in the same frame into something that cannot be opened: stay open.
+            _ => *open = true,
+        },
+        Some(Answer::Cancel) | None => {}
+    }
+    if form.restart_asking && *open {
         restart_confirm(ctx, tx, open_sessions, form, actions, &mut layout);
     }
-    if !keep_open || outcome.opened || outcome.cancelled {
-        *open = false;
+    if !*open {
         form.restart_asking = false;
     }
     layout
 }
 
-/// "N tabs and their logs will be closed. Continue?" [Cancel] [Restart] (ARCHITECTURE §12.3). The
-/// restart itself (ARCHITECTURE §10.2) is the app's.
+/// Why "Open" cannot be clicked now, or `None` when it can: the kind cannot be opened here, or a
+/// field is wrong (ARCHITECTURE §12.3).
+fn open_blocked(tx: Texts, form: &NewSessionForm) -> Option<String> {
+    match new_kinds::open_block(tx, form) {
+        Some(reason) => Some(tx.tf("session.open_blocked", &[("reason", &reason)])),
+        None if form.build().is_err() => Some(tx.t("session.open_disabled").to_owned()),
+        None => None,
+    }
+}
+
+/// "N tabs and their logs will be closed. Continue?" [Cancel] [Restart]
+/// (`worker_ui::dialog::confirm`, ARCHITECTURE §12.3). The restart itself (ARCHITECTURE §10.2) is
+/// the app's.
 fn restart_confirm(
     ctx: &egui::Context,
     tx: Texts,
@@ -1130,41 +1011,38 @@ fn restart_confirm(
         &count_key("session.restart_confirm", n),
         &[("count", &n.to_string())],
     );
-    let modal = egui::Modal::new(egui::Id::unique("sockworker_restart_confirm")).show(ctx, |ui| {
-        ui.set_max_width(360.0);
-        ui.label(RichText::new(tx.t("session.restart_admin")).heading());
-        ui.add_space(6.0);
-        let text = ui.add(egui::Label::new(text).wrap()).rect;
-        ui.add_space(10.0);
-        let (go, cancel) = right_row(ui, |ui| {
-            let go = primary_button(ui, true, tx.t("session.restart_go"));
-            (go, ui.button(tx.t("session.cancel")))
-        });
-        (text, go, cancel)
-    });
-    let (text, go, cancel) = &modal.inner;
-    layout.control("confirm", modal.response.rect);
-    layout.control("confirm.text", *text);
-    layout.control("confirm.go", go.rect);
-    layout.control("confirm.cancel", cancel.rect);
-    if go.clicked() {
-        actions.push(Action::RestartElevated);
-        form.restart_asking = false;
-    } else if cancel.clicked() || modal.should_close() {
-        form.restart_asking = false;
+    let texts = ConfirmTexts {
+        title: tx.t("session.restart_admin"),
+        text: &text,
+        primary: tx.t("session.restart_go"),
+        cancel: tx.t("session.cancel"),
+    };
+    let c = confirm(ctx, "sockworker_restart_confirm", &texts);
+    layout.control("confirm", c.window);
+    layout.control("confirm.text", c.text);
+    layout.control("confirm.go", c.primary);
+    layout.control("confirm.cancel", c.cancel);
+    match c.answer {
+        Some(Answer::Primary) => {
+            actions.push(Action::RestartElevated);
+            form.restart_asking = false;
+        }
+        Some(Answer::Cancel) => form.restart_asking = false,
+        None => {}
     }
 }
 
-/// The window's content: the kind grid, the form of the chosen kind (scrolling when the app
-/// window is small) and the bottom row.
+/// The window's content: the kind grid in the header, which stays put, and the form of the chosen
+/// kind in the body, which scrolls when the app window is small. Returns whether "restart as
+/// administrator" was clicked.
 fn form_ui(
     ui: &mut egui::Ui,
+    body: &mut DialogBody,
     tx: Texts,
     form: &mut NewSessionForm,
-    body_max_h: f32,
     actions: &mut Vec<Action>,
     layout: &mut NewSessionLayout,
-) -> Outcome {
+) -> bool {
     let width = ui.available_width();
     kind_grid(ui, tx, form, width, layout);
     ui.add_space(8.0);
@@ -1176,37 +1054,24 @@ fn form_ui(
     };
     let err = |f: Field| errors.iter().find(|(x, _)| *x == f).map(|(_, e)| *e);
     let grid = form_grid(ui, tx, width);
-    let mut restart = false;
-    let body = egui::ScrollArea::vertical()
-        .id_salt("sockworker_new_session_body")
-        .max_height(body_max_h)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            let mut fc = FormCtx {
-                tx,
-                grid,
-                err: &err,
-                layout: &mut *layout,
-            };
-            if new_kinds::is_extended(form.kind) {
-                restart = new_kinds::fields_ui(ui, &mut fc, form, actions);
-            } else {
-                basic_rows(ui, &mut fc, form);
-            }
-            if form.kind.has_socket_ttl() {
-                advanced_ui(ui, &mut fc, form);
-            }
-        });
-    layout.body_h = body.inner_rect.height();
-    layout.scrolls = body.content_size.y > body.inner_rect.height() + 0.5;
-
-    let blocked = new_kinds::open_block(tx, form);
-    let (opened, cancelled) = open_row(ui, tx, &result, blocked, actions, layout);
-    Outcome {
-        opened,
-        cancelled,
-        restart,
-    }
+    body.show(ui, |ui| {
+        let mut fc = FormCtx {
+            tx,
+            grid,
+            err: &err,
+            layout: &mut *layout,
+        };
+        let restart = if new_kinds::is_extended(form.kind) {
+            new_kinds::fields_ui(ui, &mut fc, form, actions)
+        } else {
+            basic_rows(ui, &mut fc, form);
+            false
+        };
+        if form.kind.has_socket_ttl() {
+            advanced_ui(ui, &mut fc, form);
+        }
+        restart
+    })
 }
 
 /// The kinds as one segment control of 4 × 2 equal cells (ARCHITECTURE §12.3). A kind that is not
@@ -1244,22 +1109,22 @@ fn kind_grid(
         Some(cell_w),
     );
     let warn = ui.visuals().warn_fg_color;
-    let pad = ui.spacing().button_padding.x;
     for ((cell, mark), kind) in seg.cells.iter().zip(&marks).zip(KIND_ORDER) {
+        // The grid draws the name in the middle of its cell; a warning mark follows the name at
+        // the gap between an icon and its text, so it is as near the name in every cell and
+        // language.
         let text_w = text_width(ui, tx.t(kind.key()), TextStyle::Button);
-        layout
-            .kind_texts
-            .push(Rect::from_center_size(cell.center(), vec2(text_w, 1.0)));
+        let text = Rect::from_center_size(cell.center(), vec2(text_w, 1.0));
+        layout.kind_texts.push(text);
         if mark.is_some() {
-            let galley = WidgetText::from(icon_text(Icon::TriangleAlert, ICON_INLINE_SMALL))
-                .into_galley(
-                    ui,
-                    Some(TextWrapMode::Extend),
-                    f32::INFINITY,
-                    TextStyle::Button,
-                );
+            let galley = WidgetText::from(icon_text(Icon::TriangleAlert, ICON_SMALL)).into_galley(
+                ui,
+                Some(TextWrapMode::Extend),
+                f32::INFINITY,
+                TextStyle::Button,
+            );
             let size = galley.size();
-            let pos = egui::pos2(cell.right() - pad - size.x, cell.center().y - size.y / 2.0);
+            let pos = egui::pos2(text.right() + ICON_TEXT_GAP, cell.center().y - size.y / 2.0);
             layout.kind_marks.push(Rect::from_min_size(pos, size));
             ui.painter().galley(pos, galley, warn);
         }
@@ -1267,15 +1132,20 @@ fn kind_grid(
     layout.kinds = seg.cells;
 }
 
-/// The label and input columns of the form for `width` (ARCHITECTURE §12.3): the labels as wide as
-/// the widest label of every kind in this language, the inputs the rest.
+/// Every unit the form can show after an input (ARCHITECTURE §12.3): the unit column is as wide
+/// as the widest of them in the language shown.
+pub(super) const FORM_UNITS: [&str; 2] = ["session.ms", "session.bytes"];
+
+/// The label, input and unit columns of the form for `width` (ARCHITECTURE §12.3): the labels as
+/// wide as the widest label of every kind in this language, the units as wide as the widest unit,
+/// the inputs the rest. Inputs with and without a unit end on one line.
 pub(super) fn form_grid(ui: &egui::Ui, tx: Texts, width: f32) -> FormGrid {
     let labels: Vec<&str> = FORM_LABELS.iter().map(|k| tx.t(k)).collect();
+    let units: Vec<&str> = FORM_UNITS.iter().map(|k| tx.t(k)).collect();
     let label_w = FormGrid::label_width_for(ui, &labels);
-    FormGrid::new(
-        label_w,
-        (width - label_w - ui.spacing().item_spacing.x).floor(),
-    )
+    let unit_w = FormGrid::unit_width_for(ui, &units);
+    let gap = ui.spacing().item_spacing.x;
+    FormGrid::new(label_w, (width - label_w - unit_w - 2.0 * gap).floor()).unit_column(unit_w)
 }
 
 /// What the rows of the new-session form share.
@@ -1316,7 +1186,8 @@ impl TextRow {
         self
     }
 
-    /// A unit right after the input, e.g. "ms" (ARCHITECTURE §12.3).
+    /// A unit in the unit column after the input, e.g. "ms" (ARCHITECTURE §12.3); one of
+    /// `FORM_UNITS`.
     pub(super) fn unit(mut self, key: &'static str) -> Self {
         self.unit = Some(key);
         self
@@ -1368,6 +1239,10 @@ impl FormCtx<'_> {
             |ui| text_input(ui, value, placeholder, error.is_some()),
         );
         self.note_row(row.key, r.input);
+        self.layout.edits.push((row.key, r.inner.rect));
+        if let (Some(_), Some(slot)) = (row.unit, r.unit) {
+            self.layout.units.push((row.key, slot));
+        }
         let error = error.map(|e| self.error(ui, &e.text_in(tx)).rect);
         if let Some(h) = row.hint {
             self.hint(ui, tx.t(h));
@@ -1543,6 +1418,9 @@ pub(super) fn bind_rows(ui: &mut egui::Ui, fc: &mut FormCtx<'_>, bind: &mut Stri
     }
 }
 
+/// What tells the "advanced" fold apart (its state is kept under it).
+const ADVANCED_SALT: &str = "sockworker_new_session_advanced";
+
 /// The collapsed "advanced" part, in the same columns as the form (ARCHITECTURE §12.3): for the TLS
 /// client its SNI, versions, ALPN, certificate, time limit and TCP_NODELAY, then TTL, then the
 /// local address and port of a client.
@@ -1564,8 +1442,10 @@ fn advanced_ui(ui: &mut egui::Ui, fc: &mut FormCtx<'_>, form: &mut NewSessionFor
     let local_set = client && (filled(&form.local_ip) || filled(&form.local_port));
     let tls_set = tls && new_kinds::tls_client_advanced_set(&form.ext);
     ui.add_space(4.0);
-    let advanced = egui::CollapsingHeader::new(tx.t("session.advanced"))
-        .id_salt("sockworker_new_session_advanced")
+    // The id under which the fold keeps its state (as `Fold` makes it), for the tests.
+    let state_id = ui.make_persistent_id(egui::Id::unique(ADVANCED_SALT));
+    Fold::new(tx.t("session.advanced"))
+        .id_salt(ADVANCED_SALT)
         .default_open(advanced_error || local_set || tls_set)
         .open(advanced_error.then_some(true))
         .show_unindented(ui, |ui| {
@@ -1604,42 +1484,7 @@ fn advanced_ui(ui: &mut egui::Ui, fc: &mut FormCtx<'_>, form: &mut NewSessionFor
                 fc.layout.parts.push(("local_hint", hint));
             }
         });
-    fc.layout.advanced = Some(advanced.header_response.id);
-}
-
-/// The bottom row, at the right: [Cancel] [Open] (ARCHITECTURE §12.3). "Open" is the primary
-/// button; it is off while a field is wrong or the kind cannot be opened here, and says why on
-/// hover. Returns whether the session was opened, and whether the window was cancelled.
-fn open_row(
-    ui: &mut egui::Ui,
-    tx: Texts,
-    result: &Result<SessionKind, Vec<(Field, FieldError)>>,
-    blocked: Option<String>,
-    actions: &mut Vec<Action>,
-    layout: &mut NewSessionLayout,
-) -> (bool, bool) {
-    ui.add_space(8.0);
-    let enabled = result.is_ok() && blocked.is_none();
-    let why = match &blocked {
-        Some(reason) => tx.tf("session.open_blocked", &[("reason", reason)]),
-        None => tx.t("session.open_disabled").to_owned(),
-    };
-    right_row(ui, |ui| {
-        let label = icon_label(ui, Icon::Play, ICON_INLINE, tx.t("session.open"));
-        let open = primary_button(ui, enabled, label).on_disabled_hover_text(why);
-        layout.parts.push(("open", open.rect));
-        let mut opened = false;
-        if enabled
-            && open.clicked()
-            && let Ok(kind) = result
-        {
-            actions.push(Action::OpenSession(kind.clone()));
-            opened = true;
-        }
-        let cancel = ui.button(tx.t("session.cancel"));
-        layout.control("cancel", cancel.rect);
-        (opened, cancel.clicked())
-    })
+    fc.layout.advanced = Some(state_id);
 }
 
 #[cfg(test)]
@@ -1648,8 +1493,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::*;
-    use crate::infra::run_frame;
     use sock_core::{ConnId, CoreError, ErrorCode, Event};
+    use worker_ui::test_support::run_frame;
 
     fn client(host: &str, port: u16) -> SessionKind {
         SessionKind::TcpClient(TcpClientConfig {
@@ -2014,10 +1859,9 @@ mod tests {
         for kind in [KindChoice::Client, KindChoice::Server, KindChoice::Udp] {
             let mut f = form(kind);
             let mut open = true;
-            let mut pos = None;
             for _ in 0..2 {
                 run_frame(&ctx, |ui| {
-                    new_session_window(ui.ctx(), &mut f, &mut open, &mut pos, 0, &mut actions)
+                    new_session_window(ui.ctx(), &mut f, &mut open, 0, &mut actions)
                 });
             }
             f.host = "bad host".into();
@@ -2025,7 +1869,7 @@ mod tests {
             f.udp_bind = "::".into();
             f.ttl = "999".into();
             run_frame(&ctx, |ui| {
-                new_session_window(ui.ctx(), &mut f, &mut open, &mut pos, 0, &mut actions)
+                new_session_window(ui.ctx(), &mut f, &mut open, 0, &mut actions)
             });
             assert!(open);
         }
@@ -2044,20 +1888,19 @@ mod tests {
     }
 
     /// The window opens centered; when error texts make it taller or shorter, or another kind is
-    /// chosen, its left top corner stays put. Opening it again (the app clears the place) centers
-    /// it again (ARCHITECTURE §12.3).
+    /// chosen, its left top corner stays put. Closed and opened again, it is centered again
+    /// (ARCHITECTURE §12.3).
     #[test]
     fn the_new_session_window_keeps_its_place() {
         let ctx = ctx();
         let (w, h) = (1100.0, 720.0);
         let mut f = form(KindChoice::Client);
-        let mut open = true;
-        let mut pos = None;
         let mut actions = Vec::new();
-        let mut frames = |f: &mut NewSessionForm, pos: &mut Option<egui::Pos2>| {
+        let mut frames = |f: &mut NewSessionForm, open: bool| {
+            let mut open = open;
             for _ in 0..3 {
                 let mut out = ctx.run_ui(sized_input(w, h, Vec::new()), |ui| {
-                    new_session_window(ui.ctx(), f, &mut open, pos, 0, &mut actions)
+                    new_session_window(ui.ctx(), f, &mut open, 0, &mut actions)
                 });
                 out.textures_delta.clear();
             }
@@ -2065,141 +1908,39 @@ mod tests {
                 .unwrap()
                 .rect()
         };
-        let first = frames(&mut f, &mut pos);
+        let first = frames(&mut f, true);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
         assert!(
             (first.center() - screen.center()).length() < 2.0,
             "centered when opened: {first:?}"
         );
-        assert_eq!(pos, Some(first.min));
 
         f.host = "bad host".into();
         f.client_port = "x".into();
         f.connect_timeout_ms = "1".into();
-        let taller = frames(&mut f, &mut pos);
+        let taller = frames(&mut f, true);
         assert!(taller.height() > first.height() + 10.0, "{taller:?}");
         assert_eq!(taller.min, first.min, "the left top stays");
 
         f.kind = KindChoice::Udp;
-        let udp = frames(&mut f, &mut pos);
+        let udp = frames(&mut f, true);
         assert_ne!(udp.height(), taller.height());
         assert_eq!(udp.min, first.min);
 
         let mut fixed = form(KindChoice::Client);
-        let back = frames(&mut fixed, &mut pos);
+        let back = frames(&mut fixed, true);
         assert_eq!(back.min, first.min);
         assert!((back.height() - first.height()).abs() < 0.5);
 
-        // Opened again with another kind: centered for its own size.
-        pos = None;
+        // Closed, then opened again with another kind: centered for its own size.
         let mut server = form(KindChoice::Server);
         server.max_clients = "0".into();
-        let again = frames(&mut server, &mut pos);
+        frames(&mut server, false);
+        let again = frames(&mut server, true);
         assert!(
             (again.center() - screen.center()).length() < 2.0,
             "{again:?}"
         );
-        assert_eq!(pos, Some(again.min));
-        assert!(actions.is_empty());
-    }
-
-    fn client_session(m: &mut Model, port: u16) -> SessionId {
-        match m.open_session(client("127.0.0.1", port)) {
-            sock_core::Command::Open { session, .. } => session,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    /// The active tab is scrolled into view when it changes, the vertical wheel scrolls the strip
-    /// sideways, and the scroll bar has its own space under the tab texts (ARCHITECTURE §12.2).
-    #[test]
-    fn tabs_follow_the_active_tab_and_the_wheel() {
-        let ctx = ctx();
-        let (w, h) = (crate::consts::WINDOW_MIN_W, 480.0);
-        let mut m = Model::new(1 << 20);
-        let mut actions = Vec::new();
-        let mut frame = |m: &Model, events: Vec<egui::Event>| {
-            let mut layout = None;
-            let mut out = ctx.run_ui(sized_input(w, h, events), |ui| {
-                egui::Panel::top("tabs_test").show(ui, |ui| {
-                    layout = Some(tabs(ui, m, &mut actions));
-                });
-            });
-            out.textures_delta.clear();
-            layout.unwrap()
-        };
-        let settle = |frame: &mut dyn FnMut(&Model, Vec<egui::Event>) -> TabsLayout, m: &Model| {
-            let mut l = frame(m, Vec::new());
-            // The scroll is animated; time moves by egui's predicted frame time.
-            for _ in 0..60 {
-                l = frame(m, Vec::new());
-            }
-            l
-        };
-        let visible = |l: &TabsLayout, i: usize| {
-            let r = l.tabs[i];
-            r.min.x + 0.5 >= l.inner.min.x && r.max.x <= l.inner.max.x + 0.5
-        };
-
-        let mut ids = Vec::new();
-        for n in 0..14u16 {
-            ids.push(client_session(&mut m, 5000 + n));
-            let l = settle(&mut frame, &m);
-            let last = ids.len() - 1;
-            assert_eq!(m.active, Some(ids[last]));
-            assert!(
-                visible(&l, last),
-                "new tab {n} is in view: {:?}",
-                l.tabs[last]
-            );
-        }
-        let l = settle(&mut frame, &m);
-        assert!(
-            l.tabs[0].min.x < l.inner.min.x,
-            "the strip overflows and the first tab is scrolled away (else the test proves nothing)"
-        );
-        assert!(l.offset_x > 0.0);
-        // The bar has its own space: the tabs end above it.
-        let bar = egui::style::ScrollStyle::solid();
-        assert!(
-            l.outer.max.y - l.inner.max.y >= bar.bar_width,
-            "room for the bar: {l:?}",
-            l = (l.outer, l.inner)
-        );
-        for r in &l.tabs {
-            assert!(r.max.y <= l.inner.max.y + 0.5, "{r:?} vs {:?}", l.inner);
-        }
-
-        // Choosing the first tab brings it back into view.
-        m.active = Some(ids[0]);
-        let l = settle(&mut frame, &m);
-        assert!(visible(&l, 0), "{:?}", l.tabs[0]);
-        assert!(l.offset_x < 1.0, "{}", l.offset_x);
-
-        // The vertical wheel over the strip scrolls it sideways.
-        let over = l.inner.center();
-        let wheel = vec![
-            egui::Event::PointerMoved(over),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -120.0),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Wheel,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ];
-        frame(&m, wheel);
-        let mut l = frame(&m, vec![egui::Event::PointerMoved(over)]);
-        for _ in 0..60 {
-            l = frame(&m, vec![egui::Event::PointerMoved(over)]);
-        }
-        assert!(
-            l.offset_x > 20.0,
-            "the wheel scrolled sideways: {}",
-            l.offset_x
-        );
-        // The active tab did not change, so nothing pulls the strip back.
-        assert_eq!(m.active, Some(ids[0]));
         assert!(actions.is_empty());
     }
 
@@ -2449,22 +2190,26 @@ mod tests {
         );
     }
 
-    /// Draws the window on a `w` × `h` screen until it settles; the window stays open and does
-    /// nothing.
+    /// Opens the window on a `w` × `h` screen (one closed frame first, so it opens afresh, as
+    /// the app opens it) and draws it until it settles; the window stays open and does nothing.
     fn settle_window(
         ctx: &egui::Context,
         (w, h): (f32, f32),
         tx: Texts,
         f: &mut NewSessionForm,
-        pos: &mut Option<egui::Pos2>,
     ) -> NewSessionLayout {
-        let mut open = true;
         let mut actions = Vec::new();
         let mut layout = NewSessionLayout::default();
+        let mut closed = false;
+        let mut out = ctx.run_ui(sized_input(w, h, Vec::new()), |ui| {
+            new_session_window_in(ui.ctx(), tx, f, &mut closed, 0, &mut actions);
+        });
+        out.textures_delta.clear();
+        let mut open = true;
         // The header opens with an animation; time moves by egui's predicted frame time.
         for _ in 0..30 {
             let mut out = ctx.run_ui(sized_input(w, h, Vec::new()), |ui| {
-                layout = new_session_window_in(ui.ctx(), tx, f, &mut open, pos, 0, &mut actions);
+                layout = new_session_window_in(ui.ctx(), tx, f, &mut open, 0, &mut actions);
             });
             out.textures_delta.clear();
         }
@@ -2484,8 +2229,7 @@ mod tests {
         let size = (1100.0, 720.0);
         let tx = Texts::Table(crate::i18n::session::EN);
         let mut f = client_form("127.0.0.1", "127.0.0.1", "40000");
-        let mut pos = None;
-        let l = settle_window(&ctx, size, tx, &mut f, &mut pos);
+        let l = settle_window(&ctx, size, tx, &mut f);
         let at = part(&l, "open").unwrap().center();
         let mut open = true;
         let mut actions = Vec::new();
@@ -2501,7 +2245,7 @@ mod tests {
             vec![press(false)],
         ] {
             let mut out = ctx.run_ui(sized_input(size.0, size.1, events), |ui| {
-                new_session_window_in(ui.ctx(), tx, &mut f, &mut open, &mut pos, 0, &mut actions);
+                new_session_window_in(ui.ctx(), tx, &mut f, &mut open, 0, &mut actions);
             });
             out.textures_delta.clear();
         }
@@ -2520,13 +2264,11 @@ mod tests {
     fn advanced_opens_for_local_values_and_errors() {
         let is_open = |f: &mut NewSessionForm, close_first: bool| {
             let ctx = ctx();
-            let mut pos = None;
             let l = settle_window(
                 &ctx,
                 (1100.0, 720.0),
                 Texts::Table(crate::i18n::session::EN),
                 f,
-                &mut pos,
             );
             let id = l.advanced.unwrap();
             if close_first {
@@ -2540,7 +2282,6 @@ mod tests {
                     (1100.0, 720.0),
                     Texts::Table(crate::i18n::session::EN),
                     f,
-                    &mut pos,
                 );
             }
             egui::collapsing_header::CollapsingState::load_with_default_open(&ctx, id, false)
@@ -2587,9 +2328,8 @@ mod tests {
                     ("long", "example.com", "fe80::1234:5678:9abc:def0", "65535"),
                 ] {
                     let mut f = client_form(host, ip, port);
-                    let mut pos = None;
                     let tx = Texts::Table(table);
-                    let first = settle_window(&ctx, (w, h), tx, &mut f, &mut pos);
+                    let first = settle_window(&ctx, (w, h), tx, &mut f);
                     let mut s = egui::collapsing_header::CollapsingState::load_with_default_open(
                         &ctx,
                         first.advanced.unwrap(),
@@ -2597,8 +2337,7 @@ mod tests {
                     );
                     s.set_open(true);
                     s.store(&ctx);
-                    pos = None;
-                    let l = settle_window(&ctx, (w, h), tx, &mut f, &mut pos);
+                    let l = settle_window(&ctx, (w, h), tx, &mut f);
                     let case = format!("{w} {lang} {name}: {l:?}");
 
                     let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
@@ -2694,13 +2433,11 @@ mod tests {
                 f.ext.raw_protocol = "999".into();
                 f.ext.raw_foreign_asking = true;
                 f.ext.cap_snaplen = "1".into();
-                let mut pos = None;
                 let l = settle_window(
                     &ctx,
                     (WINDOW_MIN_W, WINDOW_MIN_H),
                     Texts::Table(table),
                     &mut f,
-                    &mut pos,
                 );
                 let window = l.window.unwrap();
                 assert!(inside(screen, window), "{kind:?}: {window:?}");
@@ -2775,118 +2512,48 @@ mod tests {
         assert_eq!(session_tab_name_in(ko, s), "캡처 Wi-Fi");
     }
 
-    /// One mark per tab (the active one filled with the accent, the others flat), tabs as wide as
-    /// their names up to `TAB_MAX_W`, a click on a tab selects it and its `x` removes it, and no
-    /// scroll bar (nor its space) while the tabs fit (ARCHITECTURE §12.2).
+    /// A tab named after the new-session defaults of every kind is not cut, in Korean and English
+    /// (ARCHITECTURE §12.2): its name is drawn whole and the tab stays within the strip's maximum width. The
+    /// Linux fonts are checked on Linux; `worker_ui::tabs` keeps room for the Linux width of the
+    /// longest one.
     #[test]
-    fn tabs_have_one_mark_fit_their_names_and_scroll_only_when_needed() {
-        let ctx = ctx();
-        crate::infra::theme::apply(&ctx, crate::infra::settings::ThemeSetting::Light);
-        let (w, h) = (1100.0, 480.0);
+    fn default_tab_names_are_not_cut() {
+        use crate::infra::i18n::{Lang, set_lang, set_lang_test_lock};
+        let _lang = set_lang_test_lock();
+        let ctx = themed(Some(ThemeSetting::Light));
         let mut m = Model::new(1 << 20);
-        let a = match m.open_session(client("h", 5000)) {
-            sock_core::Command::Open { session, .. } => session,
-            other => panic!("{other:?}"),
-        };
-        let long_host = "a-very-long-host-name-that-does-not-fit.example.com";
-        let b = match m.open_session(client(long_host, 5001)) {
-            sock_core::Command::Open { session, .. } => session,
-            other => panic!("{other:?}"),
-        };
-        m.active = Some(a);
-        let mut actions = Vec::new();
-        let frame = |events: Vec<egui::Event>, actions: &mut Vec<Action>| {
+        for kind in KIND_ORDER {
+            let built = form(kind).build().unwrap();
+            m.open_session(built);
+        }
+        for lang in [Lang::Ko, Lang::En] {
+            set_lang(lang);
+            let names: Vec<String> = m.sessions.iter().map(session_tab_name).collect();
             let mut layout = None;
-            let mut out = ctx.run_ui(sized_input(w, h, events), |ui| {
-                egui::Panel::top("tabs_test").show(ui, |ui| {
-                    layout = Some(tabs(ui, &m, actions));
-                });
-            });
-            out.textures_delta.clear();
-            (layout.unwrap(), out.shapes)
-        };
-        frame(Vec::new(), &mut actions);
-        let (l, _) = frame(Vec::new(), &mut actions);
-        assert_eq!(l.tabs.len(), 2);
-        assert!(
-            (l.outer.height() - l.inner.height()).abs() < 0.5,
-            "no bar space while the tabs fit: {:?} {:?}",
-            l.outer,
-            l.inner
-        );
-        assert!(l.tabs[1].width() <= TAB_MAX_W + 0.5, "{:?}", l.tabs[1]);
-        assert!(
-            l.tabs[1].width() > TAB_MAX_W - 10.0,
-            "the long name is cut at the max"
-        );
-        assert!(l.tabs[0].width() < l.tabs[1].width(), "as wide as the name");
-
-        // The active tab is filled with the accent; no tab has a border.
-        let (_, shapes) = frame(Vec::new(), &mut actions);
-        let accent = crate::infra::theme::ACCENT_FILL_LIGHT;
-        fn rects<'a>(s: &'a egui::Shape, out: &mut Vec<&'a egui::epaint::RectShape>) {
-            match s {
-                egui::Shape::Rect(r) => out.push(r),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
-                _ => {}
+            let mut out = None;
+            for _ in 0..3 {
+                let mut actions = Vec::new();
+                let o = run_frame(&ctx, |ui| layout = Some(tabs(ui, &m, &mut actions)));
+                assert!(actions.is_empty());
+                out = Some(o);
+            }
+            let (layout, out) = (layout.unwrap(), out.unwrap());
+            assert_eq!(layout.tabs.len(), names.len());
+            for t in &layout.tabs {
+                assert!(t.width() <= TAB_MAX_WIDTH + 0.5, "{lang:?}: {t:?}");
+            }
+            for name in &names {
+                let drawn = out
+                    .shapes
+                    .iter()
+                    .find_map(|c| match &c.shape {
+                        egui::Shape::Text(t) if t.galley.text() == name => Some(t.galley.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{lang:?}: {name} drawn whole"));
+                assert!(!drawn.elided, "{lang:?}: {name} is cut");
             }
         }
-        let mut all = Vec::new();
-        for clipped in &shapes {
-            rects(&clipped.shape, &mut all);
-        }
-        let filled: Vec<Rect> = all
-            .iter()
-            .filter(|r| r.fill == accent)
-            .map(|r| r.rect)
-            .collect();
-        let stroked = all
-            .iter()
-            .filter(|r| l.tabs.iter().any(|t| t.expand(1.0).contains_rect(r.rect)))
-            .filter(|r| r.stroke.width > 0.0 && r.stroke.color != Color32::TRANSPARENT)
-            .count();
-        assert_eq!(filled.len(), 1, "{filled:?}");
-        assert!(
-            l.tabs[0].contains_rect(filled[0].shrink(0.5)),
-            "{filled:?} in {:?}",
-            l.tabs[0]
-        );
-        assert_eq!(stroked, 0, "flat tabs, no borders");
-
-        // A click on the second tab's name selects it.
-        let p = egui::pos2(l.tabs[1].center().x, l.tabs[1].center().y);
-        let press = |pressed| {
-            vec![
-                egui::Event::PointerMoved(p),
-                egui::Event::PointerButton {
-                    pos: p,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ]
-        };
-        frame(press(true), &mut actions);
-        frame(press(false), &mut actions);
-        assert_eq!(actions, vec![Action::SelectTab(b)]);
-        actions.clear();
-
-        // Its close button (the right end of the tab) removes it and does not select it.
-        let x = egui::pos2(l.tabs[1].max.x - 10.0, l.tabs[1].center().y);
-        let press = |pressed| {
-            vec![
-                egui::Event::PointerMoved(x),
-                egui::Event::PointerButton {
-                    pos: x,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ]
-        };
-        frame(press(true), &mut actions);
-        frame(press(false), &mut actions);
-        assert_eq!(actions, vec![Action::RemoveTab(b)]);
     }
 
     /// A ping that got its count shows a gray dot on its tab, like the status bar, while the engine
@@ -3019,7 +2686,6 @@ mod tests {
         (w, h): (f32, f32),
         tx: Texts,
         f: &mut NewSessionForm,
-        pos: &mut Option<egui::Pos2>,
         open: &mut bool,
         tabs: usize,
         events: Vec<egui::Event>,
@@ -3027,13 +2693,14 @@ mod tests {
     ) -> Frame {
         let mut layout = NewSessionLayout::default();
         let mut out = ctx.run_ui(sized_input(w, h, events), |ui| {
-            layout = new_session_window_in(ui.ctx(), tx, f, open, pos, tabs, actions);
+            layout = new_session_window_in(ui.ctx(), tx, f, open, tabs, actions);
         });
         out.textures_delta.clear();
         Frame { layout, out }
     }
 
-    /// Settles the window (30 frames), then draws one more frame and returns it.
+    /// Opens the window afresh (one closed frame first, as the app opens it), settles it (30
+    /// frames), then draws one more frame and returns it.
     fn settled(
         ctx: &egui::Context,
         size: (f32, f32),
@@ -3041,33 +2708,23 @@ mod tests {
         f: &mut NewSessionForm,
         tabs: usize,
     ) -> Frame {
-        let mut pos = None;
-        let mut open = true;
         let mut actions = Vec::new();
-        for _ in 0..30 {
-            frame(
-                ctx,
-                size,
-                tx,
-                f,
-                &mut pos,
-                &mut open,
-                tabs,
-                Vec::new(),
-                &mut actions,
-            );
-        }
-        let last = frame(
+        let mut closed = false;
+        frame(
             ctx,
             size,
             tx,
             f,
-            &mut pos,
-            &mut open,
+            &mut closed,
             tabs,
             Vec::new(),
             &mut actions,
         );
+        let mut open = true;
+        for _ in 0..30 {
+            frame(ctx, size, tx, f, &mut open, tabs, Vec::new(), &mut actions);
+        }
+        let last = frame(ctx, size, tx, f, &mut open, tabs, Vec::new(), &mut actions);
         assert!(open && actions.is_empty());
         last
     }
@@ -3176,6 +2833,28 @@ mod tests {
         );
     }
 
+    /// The kind grid leaves the same room at its left and its right in the window, in both
+    /// languages, at 1 and 2 pixels per point (the cells stay equal; ARCHITECTURE §12.3).
+    #[test]
+    fn the_kind_grid_has_equal_side_margins() {
+        for ppp in [1.0, 2.0] {
+            for table in [KO, EN] {
+                let ctx = ctx();
+                ctx.set_pixels_per_point(ppp);
+                let mut f = form(KindChoice::Client);
+                let l = settled(&ctx, (1100.0, 720.0), Texts::Table(table), &mut f, 0).layout;
+                let window = l.window.unwrap();
+                let left = l.kinds[0].left() - window.left();
+                let right = window.right() - l.kinds[3].right();
+                assert!(
+                    (left - right).abs() <= 0.5,
+                    "{ppp}: {left} vs {right}, {:?} in {window:?}",
+                    l.kinds
+                );
+            }
+        }
+    }
+
     /// A click on a kind cell picks the kind (ARCHITECTURE §12.3).
     #[test]
     fn a_click_on_a_kind_cell_picks_it() {
@@ -3184,20 +2863,10 @@ mod tests {
         let tx = Texts::Table(EN);
         let mut f = form(KindChoice::Client);
         let l = settled(&ctx, size, tx, &mut f, 0).layout;
-        let (mut pos, mut open, mut actions) = (l.window.map(|w| w.min), true, Vec::new());
+        let (mut open, mut actions) = (true, Vec::new());
         let capture = l.kinds[7].center();
         for events in click(capture) {
-            frame(
-                &ctx,
-                size,
-                tx,
-                &mut f,
-                &mut pos,
-                &mut open,
-                0,
-                events,
-                &mut actions,
-            );
+            frame(&ctx, size, tx, &mut f, &mut open, 0, events, &mut actions);
         }
         assert_eq!(f.kind, KindChoice::Capture);
         assert!(open && actions.is_empty());
@@ -3287,9 +2956,9 @@ mod tests {
         assert!(row_keys(&l).contains(&"session.tls_sni"));
     }
 
-    /// Units after the input ("ms"), not in the label; certificate check "off" has its warning
-    /// right under its row (ARCHITECTURE §12.3); texts are 11 or more with the app's theme
-    /// (ARCHITECTURE §12.12).
+    /// Units after the input ("ms"), not in the label, in the unit column right of the input
+    /// column; certificate check "off" has its warning right under its row
+    /// (ARCHITECTURE §12.3); texts are 11 or more with the app's theme (ARCHITECTURE §12.12).
     #[test]
     fn units_follow_inputs_and_the_off_warning_is_under_its_row() {
         let ctx = themed(Some(ThemeSetting::Light));
@@ -3311,9 +2980,19 @@ mod tests {
                 .iter()
                 .find(|(k, _)| *k == "session.connect_timeout")
                 .unwrap();
+            let (_, slot) = fr
+                .layout
+                .units
+                .iter()
+                .find(|(k, _)| *k == "session.connect_timeout")
+                .expect("the unit slot");
             assert!(
-                input.contains_rect(*ms),
-                "the unit is inside the input column"
+                slot.expand(0.5).contains_rect(*ms),
+                "the unit is in its slot: {ms:?} {slot:?}"
+            );
+            assert!(
+                ms.left() >= input.right() - 0.5,
+                "after the input column: {ms:?} {input:?}"
             );
             for (t, _, size) in &all {
                 assert!(*size >= 11.0, "{t:?} is {size}");
@@ -3338,6 +3017,42 @@ mod tests {
                 "in the input column: {w:?} {verify:?}"
             );
             assert!(*size >= 11.0);
+        }
+    }
+
+    /// Every text field of every kind, "advanced" open, ends on one vertical line, whether its row
+    /// has a unit ("ms", "bytes") or not, in both languages; every unit sits in the unit column
+    /// after the input column (ARCHITECTURE §12.3).
+    #[test]
+    fn unit_fields_end_on_one_line_whatever_the_kind() {
+        let ctx = themed(Some(ThemeSetting::Light));
+        for table in [KO, EN] {
+            let tx = Texts::Table(table);
+            let mut rights = Vec::new();
+            let mut with_unit = 0;
+            for kind in KIND_ORDER {
+                let mut f = form(kind);
+                let l = with_advanced_open(&ctx, (1100.0, 720.0), tx, &mut f).layout;
+                for (key, edit) in &l.edits {
+                    rights.push((kind, *key, edit.right()));
+                }
+                for (key, slot) in &l.units {
+                    let (_, input) = l.inputs.iter().find(|(k, _)| k == key).unwrap();
+                    assert!(
+                        slot.left() >= input.right() - 0.5,
+                        "{kind:?} {key}: {slot:?}"
+                    );
+                    with_unit += 1;
+                }
+            }
+            assert!(with_unit >= 4, "ms and bytes rows were drawn: {with_unit}");
+            let first = rights[0].2;
+            for (kind, key, right) in &rights {
+                assert!(
+                    (right - first).abs() < 0.5,
+                    "{kind:?} {key}: ends at {right}, not {first}"
+                );
+            }
         }
     }
 
@@ -3402,57 +3117,6 @@ mod tests {
         }
     }
 
-    /// [Cancel] [Open] at the right of the bottom row, "Open" the primary button (accent fill);
-    /// "Cancel" closes the window without opening anything (ARCHITECTURE §12.3).
-    #[test]
-    fn cancel_and_open_sit_at_the_right() {
-        let ctx = themed(Some(ThemeSetting::Light));
-        let size = (1100.0, 720.0);
-        let tx = Texts::Table(EN);
-        let mut f = form(KindChoice::Udp);
-        let fr = settled(&ctx, size, tx, &mut f, 0);
-        let l = &fr.layout;
-        let (window, open, cancel) = (
-            l.window.unwrap(),
-            part(l, "open").unwrap(),
-            control(l, "cancel").unwrap(),
-        );
-        assert!(cancel.right() <= open.left(), "cancel, then open");
-        assert!((open.center().y - cancel.center().y).abs() < 1.0, "one row");
-        assert!(
-            window.right() - open.right() < 12.0,
-            "at the right: {open:?} {window:?}"
-        );
-        let mut accent = Vec::new();
-        for c in &fr.out.shapes {
-            if let egui::Shape::Rect(r) = &c.shape
-                && r.fill == crate::infra::theme::ACCENT_FILL_LIGHT
-            {
-                accent.push(r.rect);
-            }
-        }
-        assert!(
-            accent.iter().any(|r| r.intersects(open)),
-            "the open button is filled with the accent"
-        );
-        let (mut pos, mut opened, mut actions) = (Some(window.min), true, Vec::new());
-        for events in click(cancel.center()) {
-            frame(
-                &ctx,
-                size,
-                tx,
-                &mut f,
-                &mut pos,
-                &mut opened,
-                0,
-                events,
-                &mut actions,
-            );
-        }
-        assert!(!opened, "cancel closes the window");
-        assert!(actions.is_empty());
-    }
-
     /// A kind that needs rights this process lacks keeps its warning mark with the tooltip "needs
     /// administrator rights" (CAP_NET_RAW on Linux); its form starts with a band and "Open" is off.
     /// The mark never covers the kind's name (ARCHITECTURE §12.3).
@@ -3514,14 +3178,13 @@ mod tests {
                 assert!(notice.bottom() <= first_row.top(), "the band is at the top");
                 // "Open" does nothing.
                 let at = part(&l, "open").unwrap().center();
-                let (mut pos, mut open, mut actions) = (l.window.map(|w| w.min), true, Vec::new());
+                let (mut open, mut actions) = (true, Vec::new());
                 for events in click(at) {
                     frame(
                         &ctx,
                         (1100.0, 720.0),
                         tx,
                         &mut f,
-                        &mut pos,
                         &mut open,
                         0,
                         events,
@@ -3529,6 +3192,45 @@ mod tests {
                     );
                 }
                 assert!(open && actions.is_empty(), "{actions:?}");
+            }
+        }
+    }
+
+    /// In every kind cell with a warning mark, the mark follows the name at the same gap (the
+    /// gap between an icon and its text, `ICON_TEXT_GAP`), in Korean and in English, as drawn.
+    #[test]
+    fn a_kind_mark_follows_its_name_at_the_same_gap() {
+        let env = rights_env();
+        let ctx = themed(Some(ThemeSetting::Light));
+        let mark = Icon::TriangleAlert.char().to_string();
+        for table in [KO, EN] {
+            let tx = Texts::Table(table);
+            let mut f = form(KindChoice::Client);
+            f.set_env(env.clone());
+            let drawn = settled(&ctx, (1100.0, 720.0), tx, &mut f, 0);
+            let shapes = texts(&drawn.out);
+            let l = drawn.layout;
+            let mut gaps = Vec::new();
+            for (i, kind) in KIND_ORDER.iter().enumerate() {
+                let cell = l.kinds[i];
+                let Some((_, m, _)) = shapes
+                    .iter()
+                    .find(|(t, r, _)| *t == mark && cell.contains_rect(*r))
+                else {
+                    continue;
+                };
+                let (_, name, _) = shapes
+                    .iter()
+                    .find(|(t, r, _)| t == tx.t(kind.key()) && cell.contains_rect(*r))
+                    .unwrap_or_else(|| panic!("{kind:?}: the name in its cell"));
+                gaps.push((*kind, m.left() - name.right()));
+            }
+            assert_eq!(gaps.len(), 3, "ping, raw IP, capture: {gaps:?}");
+            for (kind, gap) in &gaps {
+                assert!(
+                    (gap - worker_ui::icons::ICON_TEXT_GAP).abs() < 0.5,
+                    "{kind:?}: {gaps:?}"
+                );
             }
         }
     }
@@ -3567,48 +3269,27 @@ mod tests {
             let l = settled(&ctx, size, tx, &mut f, tabs).layout;
             let restart = control(&l, "restart").expect("the restart button");
             assert!(control(&l, "notice").unwrap().contains_rect(restart));
-            (f, l.window.map(|w| w.min), restart.center())
+            (f, restart.center())
         };
-        let run =
-            |f: &mut NewSessionForm, pos: &mut Option<egui::Pos2>, at: egui::Pos2, tabs: usize| {
-                let (mut open, mut actions) = (true, Vec::new());
-                for events in click(at) {
-                    frame(
-                        &ctx,
-                        size,
-                        tx,
-                        f,
-                        pos,
-                        &mut open,
-                        tabs,
-                        events,
-                        &mut actions,
-                    );
-                }
-                // One more frame to draw what the click led to.
-                let after = frame(
-                    &ctx,
-                    size,
-                    tx,
-                    f,
-                    pos,
-                    &mut open,
-                    tabs,
-                    Vec::new(),
-                    &mut actions,
-                );
-                (actions, after)
-            };
+        let run = |f: &mut NewSessionForm, at: egui::Pos2, tabs: usize| {
+            let (mut open, mut actions) = (true, Vec::new());
+            for events in click(at) {
+                frame(&ctx, size, tx, f, &mut open, tabs, events, &mut actions);
+            }
+            // One more frame to draw what the click led to.
+            let after = frame(&ctx, size, tx, f, &mut open, tabs, Vec::new(), &mut actions);
+            (actions, after)
+        };
 
         // No tab: at once.
-        let (mut f, mut pos, at) = start(0);
-        let (actions, after) = run(&mut f, &mut pos, at, 0);
+        let (mut f, at) = start(0);
+        let (actions, after) = run(&mut f, at, 0);
         assert_eq!(actions, vec![Action::RestartElevated]);
         assert!(control(&after.layout, "confirm").is_none());
 
         // Two tabs: asked first; Cancel goes back.
-        let (mut f, mut pos, at) = start(2);
-        let (actions, after) = run(&mut f, &mut pos, at, 2);
+        let (mut f, at) = start(2);
+        let (actions, after) = run(&mut f, at, 2);
         assert!(actions.is_empty());
         assert!(f.restart_asking);
         let shown = texts(&after.out);
@@ -3619,14 +3300,14 @@ mod tests {
             "{shown:?}"
         );
         let cancel = control(&after.layout, "confirm.cancel").unwrap().center();
-        let (actions, after) = run(&mut f, &mut pos, cancel, 2);
+        let (actions, after) = run(&mut f, cancel, 2);
         assert!(actions.is_empty() && !f.restart_asking);
         assert!(control(&after.layout, "confirm").is_none());
 
         // Asked again; Restart restarts.
-        let (_, after) = run(&mut f, &mut pos, at, 2);
+        let (_, after) = run(&mut f, at, 2);
         let go = control(&after.layout, "confirm.go").unwrap().center();
-        let (actions, _) = run(&mut f, &mut pos, go, 2);
+        let (actions, _) = run(&mut f, go, 2);
         assert_eq!(actions, vec![Action::RestartElevated]);
         assert!(!f.restart_asking);
     }

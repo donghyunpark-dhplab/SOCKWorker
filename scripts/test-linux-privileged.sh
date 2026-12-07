@@ -34,6 +34,9 @@ if ! command -v ip >/dev/null 2>&1; then
     exit 0
 fi
 
+# Fetch the dependencies (crates.io and git) first: the only network use of this script. The test
+# build and the run in the namespace below are offline and need them in $CARGO_HOME.
+cargo fetch --locked
 cargo test --locked -p sock-core --lib --test privileged_capture_linux --test privileged_raw --no-run
 
 # Inside the namespace. Every network change below affects only the new namespace.

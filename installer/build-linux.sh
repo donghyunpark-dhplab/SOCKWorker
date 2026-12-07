@@ -96,6 +96,13 @@ check_glibc() {
     echo "   $(basename "$1"): glibc ${need:-none}"
 }
 
+# The only place where cargo uses the network (crates.io and the git dependencies, into
+# $CARGO_HOME). Every later cargo call runs offline: CARGO_NET_OFFLINE also covers the cargo
+# calls inside the Node script below, and zigbuild gets --frozen.
+echo "== Fetch dependencies"
+cargo fetch --locked
+export CARGO_NET_OFFLINE=true
+
 echo "== Checks"
 node scripts/gen-third-party-notices.mjs --check
 appstreamcli validate --no-net packaging/linux/com.dhplab.sockworker.metainfo.xml
@@ -115,7 +122,7 @@ fi
 export PATH="$ZIG_DIR:$PATH"
 
 echo "== Release build (cargo-zigbuild, glibc $GLIBC_MAX)"
-cargo zigbuild --release --locked -p sockworker --target "$TRIPLE.$GLIBC_MAX"
+cargo zigbuild --release --frozen -p sockworker --target "$TRIPLE.$GLIBC_MAX"
 check_glibc "$BIN"
 
 mkdir -p dist

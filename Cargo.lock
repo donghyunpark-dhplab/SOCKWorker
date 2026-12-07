@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "sock-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rcgen",
  "rustls",
@@ -2533,11 +2533,12 @@ dependencies = [
 
 [[package]]
 name = "sockworker"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "sock-core",
  "winresource",
+ "worker-ui",
 ]
 
 [[package]]
@@ -3409,6 +3410,14 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+]
+
+[[package]]
+name = "worker-ui"
+version = "0.1.0"
+source = "git+https://github.com/donghyunpark-dhplab/WorkerUI?rev=1877e79affc288a9127a9191c898e08511f4581e#1877e79affc288a9127a9191c898e08511f4581e"
+dependencies = [
+ "egui",
 ]
 
 [[package]]

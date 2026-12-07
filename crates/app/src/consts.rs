@@ -6,24 +6,12 @@ pub const WINDOW_DEFAULT_H: f32 = 720.0;
 pub const WINDOW_MIN_W: f32 = 720.0;
 pub const WINDOW_MIN_H: f32 = 480.0;
 
-/// Icon buttons.
-pub const ICON_BUTTON: f32 = 15.0;
-pub const ICON_BUTTON_SMALL: f32 = 13.0;
-/// Icons next to text.
-pub const ICON_INLINE: f32 = 14.0;
-pub const ICON_INLINE_SMALL: f32 = 13.0;
-/// Icon of an empty-screen hint.
-pub const ICON_EMPTY: f32 = 28.0;
-
 /// Most bytes shown in a log row.
 pub const LOG_ROW_PREVIEW_BYTES: usize = 256;
 /// Narrowest input line of the send bar; below it the bar goes to two rows (ARCHITECTURE §12.7).
 pub const SEND_INPUT_MIN_W: f32 = 200.0;
 /// Number of sent-history entries.
 pub const HISTORY_MAX: usize = 50;
-/// How long a toast stays.
-pub const TOAST_INFO_MS: u32 = 4000;
-pub const TOAST_ERROR_MS: u32 = 8000;
 /// Days to keep diagnostic log files.
 pub const DIAG_LOG_KEEP_DAYS: u32 = 7;
 /// Wait after a settings change before saving.

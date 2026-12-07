@@ -31,9 +31,12 @@
  *                                  licence used. Used only when the package lacks that text and only for the
  *                                  exact name + version in the manifest; a version bump flags the component again.
  *   third-party/embedded-assets/   licences of third-party files that are not package dependencies but are
- *                                  embedded in the executable (the lucide icon font subset), pinned to the
+ *                                  embedded in the executable (the lucide icon font subsets), pinned to the
  *                                  upstream package version, the source file's sha256 and, through the
- *                                  generator's provenance header, the embedded file's sha256.
+ *                                  generator's provenance header, the embedded file's sha256. The files are
+ *                                  listed per Cargo package (`embeddedIn[].package`) with paths relative to
+ *                                  that package's folder (from `cargo metadata`), so a file inside a
+ *                                  dependency (e.g. a git checkout of the worker-ui crate) is found as well.
  *   third-party/additional-notices/ licence texts that cover part of a component's shipped code beyond its
  *                                  declared licence, where the upstream says so (e.g. accesskit's code derived
  *                                  from Chromium, LICENSE.chromium). Pinned to name + version; shipped with the
@@ -593,9 +596,8 @@ function cargoTreeDiff(opts, target, meta, ids) {
 }
 
 /** Rust components: resolveFeatureGraph per target; union of the targets, with the platforms of each crate.
- *  `selfCheck` collects {notes, failures} of the resolver self-check. */
-function collectRust(opts, selfCheck) {
-  const meta = cargoMetadata([]);
+ *  `selfCheck` collects {notes, failures} of the resolver self-check. `meta`: `cargo metadata` (unfiltered). */
+function collectRust(opts, selfCheck, meta) {
   const pkgs = new Map(meta.packages.map((p) => [p.id, p]));
   const members = new Set(meta.workspace_members);
   const root = meta.packages.find((p) => p.name === opts.root && members.has(p.id));
@@ -694,25 +696,57 @@ function loadOverrides(invalid) {
 }
 
 /**
- * Embedded third-party assets (third-party/embedded-assets): files in this repository that the SockWorker
- * executable embeds and that come from a third-party package outside the dependency graph. An entry is
- * shipped only when everything verifies: the licence file (sha256, recognised as every id in
- * `licenseTextIds`, all of them and the `declared` expression allowed) and every embedded file, whose
- * `provenance` file (written by the generator that made it) must name the pinned upstream package and
- * version, the pinned source sha256 and the embedded file's actual sha256. Otherwise it is reported as
- * unverified (fails the run).
+ * Embedded third-party assets (third-party/embedded-assets): files that the SockWorker executable embeds
+ * and that come from a third-party package outside the dependency graph. They are listed per Cargo
+ * package that holds them (`embeddedIn: [{package, files}]`, e.g. sockworker for the product's icon font
+ * and worker-ui for the crate's): file paths are relative to that package's folder, taken from
+ * `cargo metadata` (`manifest_path`), so a file in a dependency's source (a git checkout in the cargo
+ * home) is found as well as one in this repository. An entry is shipped only when everything verifies:
+ * the licence file (sha256, recognised as every id in `licenseTextIds`, all of them and the `declared`
+ * expression allowed) and every embedded file, whose `provenance` file (written by the generator that
+ * made it) must name the pinned upstream package and version, the pinned source sha256, the file itself
+ * as its output and the embedded file's actual sha256. Otherwise it is reported as unverified (fails the
+ * run). One entry is one third-party package (one licence text in the notices), however many packages
+ * embed files made from it.
  * Returns {assets, unverified}.
  */
-function loadEmbedded(invalid) {
+function loadEmbedded(invalid, meta) {
   const unverified = [];
   const out = [];
+  const members = new Set(meta.workspace_members);
   for (const a of readManifest(EMBEDDED_DIR, "assets", invalid)) {
     const c = { kind: "asset", name: a.name ?? "?", version: a.upstreamVersion ?? "?" };
     const errs = [];
-    for (const k of ["name", "upstream", "upstreamPackage", "upstreamVersion", "embeddedIn", "howItShips", "declared", "licenseFile", "licenseSha256", "retrieved"]) if (!a[k]) errs.push(`manifest field "${k}" missing`);
+    for (const k of ["name", "upstream", "upstreamPackage", "upstreamVersion", "howItShips", "declared", "licenseFile", "licenseSha256", "retrieved"]) if (!a[k]) errs.push(`manifest field "${k}" missing`);
     if (!Array.isArray(a.licenseTextIds) || a.licenseTextIds.length === 0) errs.push("licenseTextIds[] missing");
     if (!a.source?.url) errs.push("manifest field source.url missing");
-    if (!Array.isArray(a.files) || a.files.length === 0 || a.files.some((f) => !f.path || !f.sourceSha256 || !f.provenance)) errs.push("files[] must list {path, sourceSha256, provenance} for every embedded file");
+    // Paths are relative to the package folder and stay inside it.
+    const inside = (p) => typeof p === "string" && p !== "" && !path.isAbsolute(p) && !p.split(/[\\/]/).includes("..");
+    if (
+      !Array.isArray(a.embeddedIn) ||
+      a.embeddedIn.length === 0 ||
+      a.embeddedIn.some((e) => !e.package || !Array.isArray(e.files) || e.files.length === 0 || e.files.some((f) => !inside(f.path) || !f.sourceSha256 || !inside(f.provenance)))
+    ) {
+      errs.push("embeddedIn[] must list {package, files} for every Cargo package that embeds files, and files[] {path, sourceSha256, provenance} (relative to the package folder) for every embedded file");
+    } else if (new Set(a.embeddedIn.map((e) => e.package)).size !== a.embeddedIn.length) {
+      errs.push("embeddedIn[] names a package more than once");
+    }
+    // The package of each embeddedIn item, from cargo metadata.
+    const holders = [];
+    if (errs.length === 0) {
+      for (const e of a.embeddedIn) {
+        const found = meta.packages.filter((p) => p.name === e.package);
+        if (found.length !== 1) {
+          errs.push(found.length === 0 ? `package "${e.package}" is not in \`cargo metadata\` (not a dependency?)` : `package "${e.package}" is in \`cargo metadata\` ${found.length} times (${found.map((p) => p.version).join(", ")})`);
+          continue;
+        }
+        const p = found[0];
+        const member = members.has(p.id);
+        const dir = path.dirname(p.manifest_path);
+        // workspace member: its folder in this repository; dependency: its name and version
+        holders.push({ e, p, dir, member, label: member ? `${p.name} (${rel(dir)})` : `${p.name} ${p.version}` });
+      }
+    }
     let text = null;
     if (errs.length === 0) {
       try {
@@ -735,32 +769,42 @@ function loadEmbedded(invalid) {
       invalid.push({ c, detail: errs.join("; ") });
       continue;
     }
-    // The embedded files: provenance header of the generated table.
+    // The embedded files, found in their package's folder: provenance header of the generated table.
     const bad = [];
-    for (const f of a.files) {
-      const file = path.join(ROOT, f.path);
-      const prov = path.join(ROOT, f.provenance);
-      if (!existsSync(file)) {
-        bad.push(`${f.path} not found`);
-        continue;
+    for (const h of holders) {
+      const dirPosix = h.dir.replace(/\\/g, "/");
+      for (const f of h.e.files) {
+        const file = path.join(h.dir, f.path);
+        const prov = path.join(h.dir, f.provenance);
+        // In messages: the path in this repository for a workspace member, else "<package> <version>: <path>".
+        const show = (abs, p) => (h.member ? rel(abs) : `${h.p.name} ${h.p.version}: ${p}`);
+        if (!existsSync(file)) {
+          bad.push(`${show(file, f.path)} not found`);
+          continue;
+        }
+        if (!existsSync(prov)) {
+          bad.push(`${show(prov, f.provenance)} not found`);
+          continue;
+        }
+        const header = toLf(readFileSync(prov, "utf8"));
+        const field = (k) => header.match(new RegExp(`^// ${k}: (.*)$`, "m"))?.[1]?.trim();
+        const pkg = field("source-package") ?? "";
+        if (!pkg.startsWith(`${a.upstreamPackage} ${a.upstreamVersion} `)) bad.push(`${show(prov, f.provenance)}: source-package is "${pkg}", manifest pins ${a.upstreamPackage} ${a.upstreamVersion}`);
+        if (field("source-sha256") !== f.sourceSha256) bad.push(`${show(prov, f.provenance)}: source-sha256 differs from the manifest`);
+        // `output` is relative to the root of the repository the generator ran in (e.g.
+        // crates/app/assets/x.ttf); it must be this file: f.path, under folders that end the package's path.
+        const output = field("output") ?? "";
+        const filePosix = f.path.replace(/\\/g, "/");
+        const outDir = output === filePosix ? "" : output.endsWith(`/${filePosix}`) ? output.slice(0, -filePosix.length - 1) : null;
+        if (outDir === null || (outDir !== "" && !dirPosix.endsWith(`/${outDir}`))) bad.push(`${show(prov, f.provenance)}: output "${output}" is not ${show(file, f.path)}`);
+        if (field("output-sha256") !== sha256(readFileSync(file))) bad.push(`${show(file, f.path)}: sha256 differs from ${show(prov, f.provenance)} (regenerate it)`);
       }
-      if (!existsSync(prov)) {
-        bad.push(`${f.provenance} not found`);
-        continue;
-      }
-      const header = toLf(readFileSync(prov, "utf8"));
-      const field = (k) => header.match(new RegExp(`^// ${k}: (.*)$`, "m"))?.[1]?.trim();
-      const pkg = field("source-package") ?? "";
-      if (!pkg.startsWith(`${a.upstreamPackage} ${a.upstreamVersion} `)) bad.push(`${f.provenance}: source-package is "${pkg}", manifest pins ${a.upstreamPackage} ${a.upstreamVersion}`);
-      if (field("source-sha256") !== f.sourceSha256) bad.push(`${f.provenance}: source-sha256 differs from the manifest`);
-      if (field("output") !== f.path) bad.push(`${f.provenance}: output is not ${f.path}`);
-      if (field("output-sha256") !== sha256(readFileSync(file))) bad.push(`${f.path}: sha256 differs from ${f.provenance} (regenerate it)`);
     }
     if (bad.length) {
       unverified.push({ c, detail: `${bad.join("; ")}. Re-verify the asset's source and licence, then update third-party/embedded-assets/manifest.json` });
       continue;
     }
-    out.push({ ...a, text, relFile: rel(path.join(EMBEDDED_DIR, a.licenseFile)) });
+    out.push({ ...a, text, relFile: rel(path.join(EMBEDDED_DIR, a.licenseFile)), embeddedInLabel: holders.map((h) => h.label).join(", ") });
   }
   return { assets: out, unverified };
 }
@@ -976,7 +1020,7 @@ function buildNotices(comps, assets) {
     embedded.forEach((a, i) => {
       L.push(`${a.name} ${a.upstreamVersion}`);
       L.push(`  From         : ${a.upstream}`);
-      L.push(`  Embedded in  : ${a.embeddedIn}`);
+      L.push(`  Embedded in  : ${a.embeddedInLabel}`);
       L.push(`  Licence      : ${a.declared}${a.licenseNote ? ` (${a.licenseNote})` : ""}`);
       L.push(`  Source       : ${a.source.url}`);
       L.push(`  Licence text : [E${i + 1}]`);
@@ -1032,14 +1076,15 @@ function printList(title, items) {
 
 function main() {
   // Supplementary inputs (third-party/), validated first.
+  const meta = cargoMetadata([]);
   const invalid = [];
   const overrides = loadOverrides(invalid);
-  const { assets, unverified: assetUnverified } = loadEmbedded(invalid);
+  const { assets, unverified: assetUnverified } = loadEmbedded(invalid, meta);
   const additional = loadAdditional(invalid);
 
   console.log(`\n${"#".repeat(78)}\n# ${APP.root}  ->  ${rel(APP.notices)}\n${"#".repeat(78)}`);
   const selfCheck = { notes: [], failures: [] };
-  const comps = collectRust(APP, selfCheck);
+  const comps = collectRust(APP, selfCheck, meta);
   const { problems, review } = audit(comps, overrides);
   applyAdditional(comps, additional, problems);
   problems.assetUnverified.push(...assetUnverified);

@@ -68,8 +68,11 @@ pub const KO: &[(&str, &str)] = &[
     ("session.conn_local", "로컬 주소 {local}"),
     (
         "session.conn_detail",
-        "연결됨 {time} · 보냄 {tx} · 받음 {rx}",
+        "연결된 지 {time} · 보냄 {tx} · 받음 {rx}",
     ),
+    ("session.elapsed_s", "{s}초"),
+    ("session.elapsed_m_s", "{m}분 {s}초"),
+    ("session.elapsed_h_m", "{h}시간 {m}분"),
     ("session.stats_title", "통계"),
     ("session.stats_tx", "보냄"),
     ("session.stats_rx", "받음"),
@@ -81,7 +84,7 @@ pub const KO: &[(&str, &str)] = &[
     ("session.port", "포트"),
     ("session.connect_timeout", "연결 시간 제한"),
     ("session.nodelay", "TCP_NODELAY (Nagle 끄기)"),
-    ("session.bind", "바인드 주소"),
+    ("session.bind", "받을 주소(바인드)"),
     ("session.max_clients", "최대 연결 수"),
     ("session.broadcast", "브로드캐스트 허용"),
     (
@@ -182,11 +185,11 @@ pub const KO: &[(&str, &str)] = &[
     // send bar
     ("send.target", "대상"),
     ("send.target_all", "모든 연결"),
-    ("send.remote", "원격 주소"),
+    ("send.remote", "목적지 주소"),
     ("send.reply", "받은 상대로"),
     (
         "send.reply_tip",
-        "마지막으로 받은 상대({peer})를 원격 주소로 넣습니다.",
+        "마지막으로 받은 상대({peer})를 목적지 주소로 넣습니다.",
     ),
     ("send.reply_none", "아직 받은 데이터그램이 없습니다."),
     ("send.mode_text", "텍스트"),
@@ -240,10 +243,10 @@ pub const KO: &[(&str, &str)] = &[
         "send.err_odd_hex_digits",
         "{pos}번째 글자부터: 16진 숫자는 두 자리씩 써야 합니다.",
     ),
-    ("send.err_remote_empty", "원격 주소를 입력하세요."),
+    ("send.err_remote_empty", "목적지 주소를 입력하세요."),
     (
         "send.err_remote",
-        "원격 주소가 올바르지 않습니다 (예: 127.0.0.1:6001, [::1]:6001).",
+        "목적지 주소가 올바르지 않습니다 (예: 127.0.0.1:6001, [::1]:6001).",
     ),
     (
         "send.err_repeat",
@@ -351,6 +354,8 @@ pub const KO: &[(&str, &str)] = &[
     ("session.tls_12", "1.2 전용"),
     ("session.tls_13", "1.3 전용"),
     ("session.tls_alpn", "ALPN"),
+    ("session.tls_alpn_not_offered", "보내지 않음"),
+    ("session.tls_alpn_not_selected", "서버가 고르지 않음"),
     ("session.tls_alpn_hint", "쉼표로 구분 (예: h2, http/1.1)"),
     ("session.tls_cert_none", "비우면 없음"),
     ("session.tls_client_cert", "클라이언트 인증서 (PEM)"),
@@ -551,8 +556,11 @@ pub const EN: &[(&str, &str)] = &[
     ("session.conn_local", "Local address {local}"),
     (
         "session.conn_detail",
-        "Connected {time} · Sent {tx} · Received {rx}",
+        "Connected for {time} · Sent {tx} · Received {rx}",
     ),
+    ("session.elapsed_s", "{s} s"),
+    ("session.elapsed_m_s", "{m} min {s} s"),
+    ("session.elapsed_h_m", "{h} h {m} min"),
     ("session.stats_title", "Statistics"),
     ("session.stats_tx", "Sent"),
     ("session.stats_rx", "Received"),
@@ -671,11 +679,11 @@ pub const EN: &[(&str, &str)] = &[
     // send bar
     ("send.target", "Target"),
     ("send.target_all", "All connections"),
-    ("send.remote", "Remote"),
+    ("send.remote", "Destination"),
     ("send.reply", "Last peer"),
     (
         "send.reply_tip",
-        "Use the peer that sent last ({peer}) as the remote address.",
+        "Use the peer that sent last ({peer}) as the destination address.",
     ),
     ("send.reply_none", "No datagram received yet."),
     ("send.mode_text", "Text"),
@@ -729,10 +737,10 @@ pub const EN: &[(&str, &str)] = &[
         "send.err_odd_hex_digits",
         "From character {pos}: hex digits come in pairs.",
     ),
-    ("send.err_remote_empty", "Enter the remote address."),
+    ("send.err_remote_empty", "Enter the destination address."),
     (
         "send.err_remote",
-        "The remote address is not valid (e.g. 127.0.0.1:6001, [::1]:6001).",
+        "The destination address is not valid (e.g. 127.0.0.1:6001, [::1]:6001).",
     ),
     (
         "send.err_repeat",
@@ -846,6 +854,11 @@ pub const EN: &[(&str, &str)] = &[
     ("session.tls_12", "1.2 only"),
     ("session.tls_13", "1.3 only"),
     ("session.tls_alpn", "ALPN"),
+    ("session.tls_alpn_not_offered", "Not offered"),
+    (
+        "session.tls_alpn_not_selected",
+        "Not selected by the server",
+    ),
     (
         "session.tls_alpn_hint",
         "comma separated (e.g. h2, http/1.1)",

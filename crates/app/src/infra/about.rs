@@ -65,6 +65,48 @@ fn open_file(path: &Path) -> io::Result<()> {
 /// Width of the about window's content.
 const ABOUT_W: f32 = 420.0;
 
+/// The company logo for a light background (horizontal, 640 px wide). Neither its colours nor its
+/// proportions are changed (BRAND).
+const COMPANY_LOGO_PNG: &[u8] = include_bytes!("../../assets/brand/dhplab-logo-horizontal-640.png");
+/// The company logo for a dark background (the brand folder's on-dark file, reduced to 640 px the
+/// same way as the light one).
+const COMPANY_LOGO_ON_DARK_PNG: &[u8] =
+    include_bytes!("../../assets/brand/dhplab-logo-horizontal-on-dark-640.png");
+/// Shown width of the logo (BRAND: at least 140).
+const LOGO_W: f32 = 180.0;
+
+/// The logo file for the theme: the dark theme gets the on-dark file (BRAND). Only the given files
+/// are picked, nothing is recoloured.
+fn company_logo_png(dark_mode: bool) -> &'static [u8] {
+    if dark_mode {
+        COMPANY_LOGO_ON_DARK_PNG
+    } else {
+        COMPANY_LOGO_PNG
+    }
+}
+
+/// The logo texture for the theme, loaded once per context.
+fn company_logo(ctx: &egui::Context, dark_mode: bool) -> egui::TextureHandle {
+    let id = egui::Id::unique(("sockworker_company_logo", dark_mode));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    let png = eframe::icon_data::from_png_bytes(company_logo_png(dark_mode))
+        .expect("the embedded logo PNG is valid");
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [png.width as usize, png.height as usize],
+        &png.rgba,
+    );
+    let name = if dark_mode {
+        "company_logo_on_dark"
+    } else {
+        "company_logo"
+    };
+    let t = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+
 /// The names of the facts grid, for the width of its name column.
 const FACT_NAMES: [&str; 5] = [
     "about.license",
@@ -88,6 +130,17 @@ pub fn show(ctx: &egui::Context, open: &mut bool) {
         ));
         ui.add_space(4.0);
         ui.label(i18n::t("about.description"));
+        // The company logo for the theme, under the description and above the facts (as
+        // RouteWorker). Clear space: at least a quarter of the mark's height (BRAND).
+        ui.add_space(8.0);
+        let logo = company_logo(ui.ctx(), ui.ctx().theme() == egui::Theme::Dark);
+        let [lw, lh] = logo.size();
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Image::new((
+                logo.id(),
+                egui::vec2(LOGO_W, LOGO_W * lh as f32 / lw as f32),
+            )));
+        });
         ui.add_space(8.0);
         let names: Vec<&str> = FACT_NAMES.iter().map(|k| i18n::t(k)).collect();
         let name_w = FactsGrid::name_width_for(ui, &names);
@@ -145,6 +198,24 @@ pub fn show(ctx: &egui::Context, open: &mut bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The company logo follows the theme: the on-dark file in the dark theme (BRAND); both are
+    /// valid 640 px wide PNGs.
+    #[test]
+    fn the_company_logo_follows_the_theme() {
+        assert_eq!(company_logo_png(false), COMPANY_LOGO_PNG);
+        assert_eq!(company_logo_png(true), COMPANY_LOGO_ON_DARK_PNG);
+        assert_ne!(COMPANY_LOGO_PNG, COMPANY_LOGO_ON_DARK_PNG);
+        for png in [COMPANY_LOGO_PNG, COMPANY_LOGO_ON_DARK_PNG] {
+            let image = eframe::icon_data::from_png_bytes(png).unwrap();
+            assert_eq!(image.width, 640);
+        }
+        let ctx = egui::Context::default();
+        let light = company_logo(&ctx, false);
+        let dark = company_logo(&ctx, true);
+        assert_ne!(light.id(), dark.id());
+        assert_eq!(company_logo(&ctx, true).id(), dark.id(), "loaded once");
+    }
 
     #[test]
     fn license_text_is_the_isc_notice() {

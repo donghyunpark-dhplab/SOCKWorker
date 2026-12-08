@@ -121,9 +121,43 @@ if [ ! -x "$ZIG_DIR/zig" ]; then
 fi
 export PATH="$ZIG_DIR:$PATH"
 
+echo "== Path hiding"
+# No path of this PC (home folder, account name) in the binary: cargo home (registry sources),
+# rustup home (std sources), the repository and its target folder are remapped; C code
+# (aws-lc-sys, built by zig cc) gets the same prefixes. RUSTFLAGS from the environment would be
+# replaced, so the script refuses a set one.
+if [ -n "${RUSTFLAGS:-}" ] || [ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
+    echo "RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS is set; clear it and run again." >&2
+    exit 1
+fi
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+RUSTUP_HOME_DIR="${RUSTUP_HOME:-$HOME/.rustup}"
+export RUSTFLAGS="--remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$RUSTUP_HOME_DIR=/rustup --remap-path-prefix=$ROOT=/build --remap-path-prefix=$TARGET_DIR=/target"
+PREFIX_MAP="-ffile-prefix-map=$CARGO_HOME_DIR=/cargo -ffile-prefix-map=$RUSTUP_HOME_DIR=/rustup -ffile-prefix-map=$ROOT=/build -ffile-prefix-map=$TARGET_DIR=/target"
+export CFLAGS="${CFLAGS:+$CFLAGS }$PREFIX_MAP"
+export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$PREFIX_MAP"
+echo "   --remap-path-prefix: /cargo /rustup /build /target"
+
 echo "== Release build (cargo-zigbuild, glibc $GLIBC_MAX)"
 cargo zigbuild --release --frozen -p sockworker --target "$TRIPLE.$GLIBC_MAX"
 check_glibc "$BIN"
+
+echo "== User path check"
+# The binary must not hold the home folder or the account name (ASCII; the build has no UTF-16).
+hits=0
+for needle in "$HOME" "/home/" "${USER:-}"; do  # check-public: allow (needles of the user path check)
+    [ -n "$needle" ] || continue
+    n=$(grep -c -a -F -- "$needle" "$BIN" || true)
+    if [ "$n" -gt 0 ]; then
+        echo "   $needle: $n" >&2
+        hits=$((hits + n))
+    fi
+done
+if [ "$hits" -gt 0 ]; then
+    echo "The binary contains a path of this PC (see above)." >&2
+    exit 1
+fi
+echo "   0 hits"
 
 mkdir -p dist
 

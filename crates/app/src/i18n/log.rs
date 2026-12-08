@@ -52,6 +52,7 @@ pub const KO: &[(&str, &str)] = &[
         "이 세션의 로그를 지웁니다. 통계는 그대로 남습니다.",
     ),
     ("log.save", "내보내기"),
+    ("log.save_tip", "로그를 파일로 내보냅니다 (텍스트·16진)"),
     ("log.save_text", "텍스트로 내보내기"),
     ("log.save_hex", "16진으로 내보내기"),
     // columns
@@ -71,11 +72,8 @@ pub const KO: &[(&str, &str)] = &[
     ("log.empty_filtered", "필터에 맞는 항목이 없습니다."),
     // dump
     ("log.dump", "16진 덤프"),
-    ("log.dump_entry", "{time} · {dir} · {peer} · {len}바이트"),
-    (
-        "log.dump_entry_one",
-        "{time} · {dir} · {peer} · {len}바이트",
-    ),
+    ("log.dump_entry", "{time} · {dir} · {peer} · {len} B"),
+    ("log.dump_entry_one", "{time} · {dir} · {peer} · {len} B"),
     (
         "log.dump_none",
         "로그 행을 누르면 여기에 16진 덤프가 나옵니다.",
@@ -111,11 +109,11 @@ pub const KO: &[(&str, &str)] = &[
     ("log.dump_entry_ping", "{time} · {dir} · {peer}"),
     (
         "log.ping_stats",
-        "ping 통계: 보냄 {sent}, 받음 {received}, 손실 {loss}%",
+        "ping 통계: 보냄 {sent}, 응답 {received}, 손실 {loss}%",
     ),
     (
         "log.ping_stats_rtt",
-        "ping 통계: 보냄 {sent}, 받음 {received}, 손실 {loss}%, 왕복 최소/평균/최대 {min}/{avg}/{max} ms",
+        "ping 통계: 보냄 {sent}, 응답 {received}, 손실 {loss}%, 왕복 최소/평균/최대 {min}/{avg}/{max} ms",
     ),
     ("log.status_ping_done", "Ping 끝남"),
     ("log.status_ping", "{replies}/{sent} 응답 · 손실 {loss}%"),
@@ -134,6 +132,7 @@ pub const KO: &[(&str, &str)] = &[
     ("log.event_closed_by_peer", "연결 끊김 · 상대가 닫음"),
     ("log.event_closed_by_user", "연결 끊김 · 이쪽에서 닫음"),
     ("log.event_closed_failed", "연결 끊김 · {error}"),
+    ("log.event_connect_failed", "연결 실패 · {error}"),
     ("log.dump_entry_event", "{time} · {peer}"),
 ];
 
@@ -177,6 +176,7 @@ pub const EN: &[(&str, &str)] = &[
         "Clears the log of this session. Statistics are kept.",
     ),
     ("log.save", "Export"),
+    ("log.save_tip", "Export the log to a file (text or hex)."),
     ("log.save_text", "Export as text"),
     ("log.save_hex", "Export as hex"),
     // columns
@@ -196,8 +196,8 @@ pub const EN: &[(&str, &str)] = &[
     ("log.empty_filtered", "No entries match the filter."),
     // dump
     ("log.dump", "Hex dump"),
-    ("log.dump_entry", "{time} · {dir} · {peer} · {len} bytes"),
-    ("log.dump_entry_one", "{time} · {dir} · {peer} · {len} byte"),
+    ("log.dump_entry", "{time} · {dir} · {peer} · {len} B"),
+    ("log.dump_entry_one", "{time} · {dir} · {peer} · {len} B"),
     ("log.dump_none", "Click a log row to see its hex dump here."),
     ("log.dump_zero", "Empty data (0 bytes)."),
     // Extended kinds (ARCHITECTURE §12.6)
@@ -227,11 +227,11 @@ pub const EN: &[(&str, &str)] = &[
     ("log.dump_entry_ping", "{time} · {dir} · {peer}"),
     (
         "log.ping_stats",
-        "ping statistics: sent {sent}, received {received}, loss {loss}%",
+        "ping statistics: sent {sent}, replies {received}, loss {loss}%",
     ),
     (
         "log.ping_stats_rtt",
-        "ping statistics: sent {sent}, received {received}, loss {loss}%, round trip min/avg/max {min}/{avg}/{max} ms",
+        "ping statistics: sent {sent}, replies {received}, loss {loss}%, round trip min/avg/max {min}/{avg}/{max} ms",
     ),
     ("log.status_ping_done", "Ping finished"),
     ("log.status_ping", "Replies {replies}/{sent} · Loss {loss}%"),
@@ -250,5 +250,6 @@ pub const EN: &[(&str, &str)] = &[
     ("log.event_closed_by_peer", "Disconnected · closed by peer"),
     ("log.event_closed_by_user", "Disconnected · closed here"),
     ("log.event_closed_failed", "Disconnected · {error}"),
+    ("log.event_connect_failed", "Connection failed · {error}"),
     ("log.dump_entry_event", "{time} · {peer}"),
 ];

@@ -22,9 +22,12 @@ use sock_core::logbuf::{LogEntry, LogEvent};
 use sock_core::{CloseReason, ConnId, Direction, SessionKind};
 use worker_ui::fold::fold_icon;
 use worker_ui::icons::{ICON_SMALL, ICON_XLARGE, icon_label, icon_text};
+use worker_ui::table::paint_selected_row;
 use worker_ui::table::{Column, ColumnHeadings, Columns};
-use worker_ui::toolbar::{Block, toolbar};
-use worker_ui::widgets::{Choice, DOT_SIDE, segmented, selected_row_bg};
+use worker_ui::toggle_button::{ToggleButton, toggle_button};
+use worker_ui::toolbar::{BAR_SEP, bar_rows, row_width};
+use worker_ui::value::fit_value;
+use worker_ui::widgets::{Choice, DOT_SIDE, segmented};
 
 use super::Action;
 use super::sessions::Dot;
@@ -221,6 +224,10 @@ pub(crate) fn event_text(kind: &SessionKind, event: &LogEvent) -> String {
             "log.event_closed_failed",
             &[("error", t(e.code.key()).trim_end_matches('.'))],
         ),
+        LogEvent::ConnectFailed(e) => tf(
+            "log.event_connect_failed",
+            &[("error", t(e.code.key()).trim_end_matches('.'))],
+        ),
     }
 }
 
@@ -238,7 +245,7 @@ fn event_dot(event: &LogEvent) -> Dot {
     match event {
         LogEvent::Opened { .. } => Dot::Open,
         LogEvent::Closed(CloseReason::ByPeer | CloseReason::ByUser) => Dot::Closed,
-        LogEvent::Closed(CloseReason::Failed(_)) => Dot::Failed,
+        LogEvent::Closed(CloseReason::Failed(_)) | LogEvent::ConnectFailed(_) => Dot::Failed,
     }
 }
 
@@ -284,6 +291,8 @@ fn lines_per_row(mode: ViewMode) -> usize {
 fn peer_string(conn: Option<ConnId>, peer: SocketAddr) -> String {
     match conn {
         Some(c) => format!("#{} {peer}", c.0),
+        // No peer: a failed connect to a host name (ARCHITECTURE §12.6).
+        None if peer.port() == 0 && peer.ip().is_unspecified() => LEN_NONE.to_owned(),
         None if peer.port() == 0 => peer.ip().to_string(),
         None => peer.to_string(),
     }
@@ -393,8 +402,6 @@ enum Group {
     Conn,
     Pause,
     Resume,
-    /// "Paused · N new entries".
-    Paused,
     Autoscroll,
     Clear,
     Save,
@@ -418,34 +425,122 @@ fn bar_blocks(s: &SessionModel) -> (Vec<Group>, Vec<Group>) {
     }
     let mut right = match s.view.paused_at {
         None => vec![Group::Pause],
-        Some(_) => vec![Group::Resume, Group::Paused],
+        Some(_) => vec![Group::Resume],
     };
     right.extend([Group::Autoscroll, Group::Clear, Group::Save]);
     (left, right)
 }
 
-/// The bar (ARCHITECTURE §12.5), drawn by `worker_ui::toolbar::toolbar`: one row when everything
-/// fits, otherwise the view and filters, then the actions on the right, each block on as few rows
-/// as it needs and no group alone on a row. The groups change while the log is paused (pause, or
-/// resume and the paused count), so the bar's id has the paused state: the remembered sizes
-/// belong to one set of groups.
+/// The width a group takes, measured in an invisible pass (nothing is painted or clicked).
+fn measure_group(ui: &mut egui::Ui, s: &SessionModel, g: Group) -> f32 {
+    let origin = ui.next_widget_position();
+    let builder = UiBuilder::new()
+        .id_salt(("sockworker_log_bar_measure", g as u8))
+        .max_rect(Rect::from_min_size(origin, vec2(4000.0, 200.0)))
+        .layout(egui::Layout::left_to_right(Align::Center))
+        .invisible()
+        .sizing_pass();
+    let mut child = ui.new_child(builder);
+    let _ = draw_group(&mut child, s, g);
+    child.min_rect().width()
+}
+
+/// The bar (ARCHITECTURE §12.5): one row when everything fits, otherwise the view and filters,
+/// then the actions on the right, each block on as few rows as it needs and no group alone on a
+/// row. Where it breaks does not depend on the session (nor the pause state): the rows are decided from the widest
+/// bar there is (the connection filter shown, and the wider of pause and resume), so every kind
+/// of session and both pause states have the same number of rows in the same log width
+/// (TBR-1, U-30, U-38). A kind without the connection filter leaves its place empty.
 fn bar(ui: &mut egui::Ui, s: &SessionModel, cmds: &mut Vec<Cmd>) {
     let (left, right) = bar_blocks(s);
-    let seps = |gs: &[Group]| -> Vec<bool> { gs.iter().map(|g| g.sep()).collect() };
-    let paused = s.view.paused_at.is_some();
-    toolbar(
-        ui,
-        ("sockworker_log_bar", s.id.0, paused, has_conns(&s.kind)),
-        &seps(&left),
-        &seps(&right),
-        |ui, block, i| {
-            let g = match block {
-                Block::Left => left[i],
-                Block::Right => right[i],
+    let gap = ui.spacing().item_spacing.x;
+    let avail = ui.available_width();
+
+    // The widest bar: its groups at the places they have in every bar.
+    let ref_left_groups = [Group::View, Group::Dir, Group::Conn];
+    let ref_left: Vec<(f32, bool)> = ref_left_groups
+        .iter()
+        .map(|g| (measure_group(ui, s, *g), g.sep()))
+        .collect();
+    let pause = measure_group(ui, s, Group::Pause);
+    let resume = measure_group(ui, s, Group::Resume);
+    let ref_right_groups = [Group::Pause, Group::Autoscroll, Group::Clear, Group::Save];
+    let ref_right: Vec<(f32, bool)> = ref_right_groups
+        .iter()
+        .map(|g| {
+            let w = match g {
+                Group::Pause => pause.max(resume),
+                _ => measure_group(ui, s, *g),
             };
-            cmds.extend(draw_group(ui, s, g));
-        },
-    );
+            (w, g.sep())
+        })
+        .collect();
+    // Where the bar breaks depends on the window, not on the session: the width a session with
+    // the left panel gets (the narrowest log width at this window width; a session without the
+    // panel is as wide as that plus the panel). The widgets are drawn in the real width.
+    let ref_avail = if super::panel::has_left_panel(&s.kind) {
+        avail
+    } else {
+        avail - super::panel::left_panel_width(ui)
+    };
+    let rows = bar_rows(&ref_left, &ref_right, ref_avail, gap);
+
+    // The widths the groups of this session really take, for the right block's place.
+    let width_of = |g: Group| match g {
+        Group::Pause => pause,
+        Group::Resume => resume,
+        _ => {
+            let at = ref_left_groups
+                .iter()
+                .position(|r| *r == g)
+                .map(|i| ref_left[i].0);
+            at.or_else(|| {
+                ref_right_groups
+                    .iter()
+                    .position(|r| *r == g)
+                    .map(|i| ref_right[i].0)
+            })
+            .unwrap_or(0.0)
+        }
+    };
+    let clip = |r: &Range<usize>, len: usize| r.start.min(len)..r.end.min(len);
+    for row in rows {
+        let (l, r) = (clip(&row.left, left.len()), clip(&row.right, right.len()));
+        if l.is_empty() && r.is_empty() {
+            continue;
+        }
+        ui.horizontal(|ui| {
+            for i in l.clone() {
+                if left[i].sep() && i > l.start {
+                    ui.add(egui::Separator::default().spacing(BAR_SEP));
+                }
+                cmds.extend(draw_group(ui, s, left[i]));
+            }
+            if r.is_empty() {
+                return;
+            }
+            let items: Vec<(f32, bool)> = right[r.clone()]
+                .iter()
+                .map(|g| (width_of(*g), g.sep()))
+                .collect();
+            let left_items: Vec<(f32, bool)> = left[l.clone()]
+                .iter()
+                .map(|g| (width_of(*g), g.sep()))
+                .collect();
+            let used = if l.is_empty() {
+                0.0
+            } else {
+                row_width(&left_items, gap) + gap
+            };
+            ui.add_space((avail - used - row_width(&items, gap)).max(0.0).floor());
+            for i in r.clone() {
+                if right[i].sep() && i > r.start {
+                    ui.add(egui::Separator::default().spacing(BAR_SEP));
+                }
+                cmds.extend(draw_group(ui, s, right[i]));
+            }
+        });
+    }
 }
 
 /// The widgets of one group; the command a click asked for.
@@ -509,30 +604,26 @@ fn draw_group(ui: &mut egui::Ui, s: &SessionModel, g: Group) -> Option<Cmd> {
         }
         Group::Resume => {
             // Paused is a toggle that is on: the accent (ARCHITECTURE §12.12).
-            let job = icon_label(ui, Icon::Play, ICON_SMALL, t("log.resume"));
-            if ui
-                .add(egui::Button::selectable(true, job))
-                .on_hover_text(t("log.resume_tip"))
-                .clicked()
+            if toggle_button(
+                ui,
+                ToggleButton::new(true, t("log.resume"), t("log.resume_tip")).icon(Icon::Play),
+            )
+            .clicked()
             {
                 cmd = Some(Cmd::Resume);
             }
         }
-        Group::Paused => {
-            let at = s.view.paused_at.unwrap_or(0);
-            let hidden = s.log.last_seq().map_or(0, |last| last.saturating_sub(at));
-            let key = count_key(hidden, "log.paused_new", "log.paused_new_one");
-            ui.label(
-                egui::RichText::new(tf(key, &[("count", &hidden.to_string())]))
-                    .color(ui.visuals().warn_fg_color),
-            );
-        }
         Group::Autoscroll => {
-            let job = icon_label(ui, Icon::ArrowDownToLine, ICON_SMALL, t("log.autoscroll"));
-            if ui
-                .add(egui::Button::selectable(s.view.autoscroll, job))
-                .on_hover_text(t("log.autoscroll_tip"))
-                .clicked()
+            if toggle_button(
+                ui,
+                ToggleButton::new(
+                    s.view.autoscroll,
+                    t("log.autoscroll"),
+                    t("log.autoscroll_tip"),
+                )
+                .icon(Icon::ArrowDownToLine),
+            )
+            .clicked()
             {
                 cmd = Some(Cmd::Autoscroll(!s.view.autoscroll));
             }
@@ -554,6 +645,7 @@ fn draw_group(ui: &mut egui::Ui, s: &SessionModel, g: Group) -> Option<Cmd> {
             let job = icon_label(ui, Icon::FileOutput, ICON_SMALL, t("log.save"));
             let resp = ui
                 .add_enabled(has_log, egui::Button::new(job))
+                .on_hover_text(t("log.save_tip"))
                 .on_disabled_hover_text(t("log.nothing_logged"));
             Popup::menu(&resp).show(|ui| {
                 for (format, key) in [
@@ -684,6 +776,7 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
     let autoscroll = s.view.autoscroll;
     let sid = s.id;
     let selected = selected_entry(s).map(|e| e.seq);
+    let summary_seqs = s.view.summary_seqs.clone();
     let log_is_empty = s.log.is_empty();
     let ping = matches!(s.kind, SessionKind::Ping(_));
     let kind = &s.kind;
@@ -710,7 +803,6 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
     }
 
     let visuals = ui.visuals().clone();
-    let selected_bg = selected_row_bg(ui);
     let bar_w = ui.spacing().scroll.bar_width;
     let mut widest = widest_seen;
     let mut cols_drawn = None;
@@ -740,21 +832,16 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                     };
                     let resp = ui.interact(rect, row_id(sid, seq), Sense::click());
 
-                    // The selected row gets a light blue background only; its text colors stay
-                    // (ARCHITECTURE §12.12).
+                    // The selected row: the faint accent tint and a 2 px accent bar at its left;
+                    // its text colors stay (COL-2, ARCHITECTURE §12.12).
                     let is_selected = selected == Some(seq);
-                    let bg = if is_selected {
-                        Some(selected_bg)
-                    } else if resp.hovered() {
-                        Some(visuals.widgets.hovered.weak_bg_fill)
-                    } else if i % 2 == 1 {
-                        Some(visuals.faint_bg_color)
-                    } else {
-                        None
-                    };
                     let p = ui.painter_at(rect);
-                    if let Some(bg) = bg {
-                        p.rect_filled(rect, 0.0, bg);
+                    if is_selected {
+                        paint_selected_row(ui, rect);
+                    } else if resp.hovered() {
+                        p.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
+                    } else if i % 2 == 1 {
+                        p.rect_filled(rect, 0.0, visuals.faint_bg_color);
                     }
 
                     let text_color = visuals.text_color();
@@ -776,7 +863,9 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                         );
                         p.circle_filled(center, EVENT_DOT_SIDE * 0.4, event_dot(event).color());
                     } else {
-                        let dir_col = if dir_known(e) {
+                        // A ping run's summary row has no direction: "–" (GM-31).
+                        let summary = summary_seqs.contains(&seq);
+                        let dir_col = if dir_known(e) && !summary {
                             dir_color(e.dir, visuals.dark_mode)
                         } else {
                             visuals.weak_text_color()
@@ -784,20 +873,30 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                         p.text(
                             pos2(x0 + cols.left(COL_DIR), y),
                             Align2::LEFT_TOP,
-                            entry_dir(e),
+                            if summary { LEN_NONE } else { entry_dir(e) },
                             mono.clone(),
                             dir_col,
                         );
                     }
-                    let peer_clip = Rect::from_min_max(
+                    // A peer wider than its column ends with "…" and shows whole in a tooltip
+                    // (FRM-7, U-31); the column's upper end is `peer_chars` wide.
+                    let peer_rect = Rect::from_min_max(
                         pos2(x0 + cols.left(COL_PEER), rect.top()),
                         pos2(x0 + cols.right(COL_PEER), rect.bottom()),
+                    )
+                    .intersect(rect);
+                    let peer_galley = fit_value(
+                        ui,
+                        egui::RichText::new(peer.as_str()).monospace(),
+                        cols.right(COL_PEER) - cols.left(COL_PEER),
                     );
-                    p.with_clip_rect(peer_clip.intersect(rect)).text(
+                    if peer_galley.elided {
+                        ui.interact(peer_rect, row_id(sid, seq).with("peer"), Sense::hover())
+                            .on_hover_text(peer.as_str());
+                    }
+                    p.with_clip_rect(peer_rect).galley(
                         pos2(x0 + cols.left(COL_PEER), y),
-                        Align2::LEFT_TOP,
-                        peer,
-                        mono.clone(),
+                        peer_galley,
                         text_color,
                     );
                     p.text(
@@ -897,13 +996,15 @@ fn dump_panel(ui: &mut egui::Ui, s: &SessionModel) -> Rect {
     let state_id = Id::unique(("sockworker_log_dump", s.id.0));
     let mut state = CollapsingState::load_with_default_open(ui.ctx(), state_id, true);
     let entry = selected_entry(s);
+    // The summary row of a ping run has no direction (GM-31).
+    let summary = entry.is_some_and(|e| s.view.summary_seqs.contains(&e.seq));
     let rect = if state.is_open() {
         Panel::bottom("sockworker_log_dump_open")
             .resizable(true)
             .default_size(DUMP_DEFAULT_H)
             .min_size(DUMP_MIN_H)
             .show(ui, |ui| {
-                dump_header(ui, &mut state, &s.kind, entry);
+                dump_header(ui, &mut state, &s.kind, entry, summary);
                 ui.add_space(DUMP_HEADER_GAP);
                 dump_body(ui, s, entry);
             })
@@ -912,7 +1013,9 @@ fn dump_panel(ui: &mut egui::Ui, s: &SessionModel) -> Rect {
     } else {
         Panel::bottom("sockworker_log_dump_closed")
             .resizable(false)
-            .show(ui, |ui| dump_header(ui, &mut state, &s.kind, entry))
+            .show(ui, |ui| {
+                dump_header(ui, &mut state, &s.kind, entry, summary)
+            })
             .response
             .rect
     };
@@ -925,6 +1028,7 @@ fn dump_header(
     state: &mut CollapsingState,
     kind: &SessionKind,
     entry: Option<&LogEntry>,
+    summary: bool,
 ) {
     ui.horizontal(|ui| {
         // The chevron and the title fold and unfold the dump (`worker_ui::fold::fold_icon`: a
@@ -974,7 +1078,7 @@ fn dump_header(
                     key,
                     &[
                         ("time", &time),
-                        ("dir", entry_dir(e)),
+                        ("dir", if summary { LEN_NONE } else { entry_dir(e) }),
                         ("peer", &peer),
                         ("len", &len),
                     ],
@@ -1824,8 +1928,8 @@ mod tests {
             sub("log.paused_new", "count", "3"),
             "Paused · 3 new entries"
         );
-        assert!(sub("log.dump_entry_one", "len", "1").ends_with(" 1 byte"));
-        assert!(sub("log.dump_entry", "len", "2").ends_with(" 2 bytes"));
+        assert!(sub("log.dump_entry_one", "len", "1").ends_with(" 1 B"));
+        assert!(sub("log.dump_entry", "len", "2").ends_with(" 2 B"));
         // Every count text has its singular in both languages (ARCHITECTURE §13.3).
         for list in [KO, EN] {
             for key in ["log.paused_new", "log.dump_entry"] {
@@ -1852,7 +1956,13 @@ mod tests {
         let filled =
             |key: &str, name: &str| both(key).map(|v| v.replace(&format!("{{{name}}}"), "1"));
         let paused = filled("log.paused_new_one", "count");
-        assert!(paused.iter().any(|p| has_text(&out, p)), "{paused:?}");
+        // The count is in the status line, not in the log bar.
+        assert!(!paused.iter().any(|p| has_text(&out, p)), "{paused:?}");
+        let status = crate::features::status::parts(s).join(" · ");
+        assert!(
+            paused.iter().any(|p| status.contains(p.as_str())),
+            "{status}"
+        );
         let tail = |v: &str| v.rsplit(" · ").next().unwrap_or_default().to_owned();
         let dump = filled("log.dump_entry_one", "len").map(|v| tail(&v));
         assert!(dump.iter().any(|d| has_text(&out, d)), "{dump:?}");
@@ -2139,6 +2249,8 @@ mod tests {
 
         let mut cases = 0;
         let mut narrowest = f32::INFINITY;
+        let mut server_rows: std::collections::HashMap<(bool, u32), usize> =
+            std::collections::HashMap::new();
         for lang in [Lang::Ko, Lang::En] {
             set_lang(lang);
             let in_lang = |key: &str| both(key)[usize::from(lang == Lang::En)];
@@ -2192,10 +2304,18 @@ mod tests {
                             assert_eq!(bands.len(), 1, "{case}: one row when wide");
                             assert!(max_h < 2.0 * 16.0, "{case}: one-line height {max_h}");
                         }
-                        // The default window (1100) keeps a tab without the left panel on one
-                        // row; a tab with it goes to two rows when needed (ARCHITECTURE §12.5).
-                        if w >= 1100.0 && *kind_name == "udp" {
-                            assert_eq!(bands.len(), 1, "{case}: one row at 1100 {widgets:?}");
+                        // A tab without the left panel breaks where a tab with it does (U-30): at the
+                        // same window width it has the rows of the server tab (ARCHITECTURE §12.5).
+                        // The width itself depends on the fonts, so it is not fixed here.
+                        let key = (lang == Lang::En, w.to_bits());
+                        if *kind_name == "server" {
+                            server_rows.entry(key).or_insert(bands.len());
+                        } else if *kind_name == "udp" {
+                            assert_eq!(
+                                Some(&bands.len()),
+                                server_rows.get(&key),
+                                "{case}: the rows of the server tab {widgets:?}"
+                            );
                         }
                         assert!(bands.len() <= 4, "{case}: {bands:?}");
                         if bands.len() > 1 && first_two_rows.is_none() {
@@ -2279,6 +2399,203 @@ mod tests {
     }
 
     // ---- selection, headings, peer column (ARCHITECTURE §12.5) ----
+
+    /// The selected row has a faint accent tint and a 2 px accent bar at its left, in both themes;
+    /// the bar has 3:1 against the tint (COL-2, decision U-1).
+    #[test]
+    fn the_selected_row_has_an_accent_bar_in_both_themes() {
+        use crate::infra::settings::ThemeSetting;
+        for (setting, theme) in [
+            (ThemeSetting::Light, egui::Theme::Light),
+            (ThemeSetting::Dark, egui::Theme::Dark),
+        ] {
+            let ctx = ctx();
+            crate::infra::theme::apply(&ctx, setting);
+            let (mut m, id) = model_with(server_kind(), CAP);
+            push(
+                &mut m,
+                id,
+                vec![
+                    chunk(id, Some(1), Direction::Rx, b"one"),
+                    chunk(id, Some(1), Direction::Tx, b"two"),
+                ],
+            );
+            let s = m.session_mut(id).unwrap();
+            s.view.selected = Some(2);
+            let mut a = Vec::new();
+            frame_with(&ctx, screen(), s, &mut a);
+            let out = frame_with(&ctx, screen(), s, &mut a);
+            let visuals = ctx.style_of(theme).visuals.clone();
+            let pal = palette(&visuals, SOCK_ACCENT);
+            let rects: Vec<(Color32, Rect)> = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) => Some((r.fill, r.rect)),
+                    _ => None,
+                })
+                .collect();
+            let row = rects
+                .iter()
+                .find(|(f, r)| *f == pal.accent_soft && r.width() > 1000.0)
+                .unwrap_or_else(|| panic!("{theme:?}: tint {rects:?}"))
+                .1;
+            let bars: Vec<&Rect> = rects
+                .iter()
+                .filter(|(f, r)| *f == pal.accent_text && r.width() < 10.0)
+                .map(|(_, r)| r)
+                .collect();
+            assert_eq!(bars.len(), 1, "{theme:?}: one bar {rects:?}");
+            assert_eq!(bars[0].width(), 2.0, "{theme:?}");
+            assert_eq!(bars[0].left(), row.left(), "{theme:?}: at the row's left");
+            assert_eq!(
+                bars[0].height(),
+                row.height(),
+                "{theme:?}: as tall as the row"
+            );
+            let c = worker_ui::test_support::contrast_ratio(pal.accent_text, pal.accent_soft);
+            assert!(c >= 3.0, "{theme:?}: bar contrast {c}");
+        }
+    }
+
+    /// Auto-scroll and resume are toggle buttons (SEG-5): `toggled` set, unlike the plain buttons.
+    #[test]
+    fn autoscroll_and_resume_are_toggle_buttons() {
+        use crate::infra::i18n::{Lang, set_lang, set_lang_test_lock};
+        let _lang = set_lang_test_lock();
+        set_lang(Lang::En);
+        let toggled = |out: &egui::FullOutput, label: &str| -> Option<Option<bool>> {
+            let update = out.platform_output.accesskit_update.as_ref()?;
+            update
+                .nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.role() == egui::Role::Button && n.label().is_some_and(|l| l.ends_with(label))
+                })
+                .map(|(_, n)| n.toggled().map(|t| t != egui::accesskit::Toggled::False))
+        };
+        for (autoscroll, paused) in [(true, false), (false, false), (true, true)] {
+            let ctx = themed_ctx();
+            ctx.enable_accesskit();
+            let (mut m, id) = session_for(server_kind(), LogState::Logged);
+            let s = m.session_mut(id).unwrap();
+            s.view.autoscroll = autoscroll;
+            if paused {
+                s.view.paused_at = s.log.last_seq();
+            }
+            let mut a = Vec::new();
+            app_like_frame(&ctx, 1100.0, s, &mut a);
+            let (out, _) = app_like_frame(&ctx, 1100.0, s, &mut a);
+            let auto = both("log.autoscroll")[1];
+            assert_eq!(toggled(&out, auto), Some(Some(autoscroll)), "autoscroll");
+            if paused {
+                assert_eq!(toggled(&out, both("log.resume")[1]), Some(Some(true)));
+            } else {
+                assert_eq!(toggled(&out, both("log.pause")[1]), Some(None), "plain");
+                assert_eq!(toggled(&out, both("log.clear")[1]), Some(None), "plain");
+            }
+        }
+    }
+
+    /// A peer wider than its column ends with "…" on one line (FRM-7, U-31).
+    #[test]
+    fn a_peer_wider_than_its_column_is_cut_with_an_ellipsis() {
+        let ctx = themed_ctx();
+        let (mut m, id) = model_with(server_kind(), CAP);
+        let mut long = chunk(id, Some(123_456_789), Direction::Rx, b"x");
+        long.peer = "[2001:db8:1234:5678:9abc:def0:1234:5678]:65535"
+            .parse()
+            .unwrap();
+        push(
+            &mut m,
+            id,
+            vec![long, chunk(id, Some(1), Direction::Rx, b"y")],
+        );
+        let s = m.session_mut(id).unwrap();
+        let mut a = Vec::new();
+        frame_with(&ctx, screen(), s, &mut a);
+        let out = frame_with(&ctx, screen(), s, &mut a);
+        let galleys: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text().contains("#123456789") => {
+                    Some(t.galley.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(galleys.len(), 1);
+        assert!(galleys[0].elided, "cut");
+        assert_eq!(galleys[0].rows.len(), 1, "one line");
+        let short: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with("#1 ") => Some(t.galley.elided),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(short, [false], "a peer that fits is whole");
+    }
+
+    /// In one window width every kind of session and both pause states have the same number of bar
+    /// rows, in both languages (TBR-1, U-30, U-38): UDP, raw IP and capture, which have no left
+    /// panel and a wider log, break where the kinds with the panel do.
+    #[test]
+    fn the_bar_has_the_same_rows_for_every_kind_and_pause_state() {
+        use crate::features::sessions::{KIND_ORDER, KindChoice, NewSessionForm};
+        use crate::infra::i18n::{Lang, set_lang, set_lang_test_lock};
+        use crate::infra::settings::Settings;
+        let _lang = set_lang_test_lock();
+        for lang in [Lang::Ko, Lang::En] {
+            set_lang(lang);
+            for w in [720.0, 1100.0, 1600.0] {
+                let mut rows_of: Vec<(KindChoice, bool, usize)> = Vec::new();
+                for choice in KIND_ORDER {
+                    let kind = NewSessionForm::from_settings(&Settings::default(), choice)
+                        .build()
+                        .unwrap_or_else(|e| panic!("{choice:?}: {e:?}"));
+                    for paused in [false, true] {
+                        let ctx = themed_ctx();
+                        ctx.enable_accesskit();
+                        let (mut m, id) = session_for(kind.clone(), LogState::Logged);
+                        let s = m.session_mut(id).unwrap();
+                        if paused {
+                            s.view.paused_at = s.log.last_seq();
+                        }
+                        let mut a = Vec::new();
+                        app_like_frame(&ctx, w, s, &mut a);
+                        let (out, log_rect) = app_like_frame(&ctx, w, s, &mut a);
+                        let rects: Vec<Rect> = bar_widgets(&out, log_rect)
+                            .iter()
+                            .map(|(_, r)| *r)
+                            .collect();
+                        rows_of.push((choice, paused, row_bands(&rects).len()));
+                    }
+                }
+                eprintln!("bar rows {lang:?} {w}: {rows_of:?}");
+                let first = rows_of[0].2;
+                assert!(
+                    rows_of.iter().all(|(.., n)| *n == first),
+                    "{lang:?} {w}: {rows_of:?}"
+                );
+                if w == 1600.0 {
+                    assert_eq!(first, 1, "{lang:?}: one row when wide");
+                }
+                if w == 1100.0 {
+                    assert_eq!(first, 2, "{lang:?}: two rows beside the left panel");
+                }
+            }
+        }
+    }
+
+    /// The export button has a tooltip like every button of the bar (BTN-5).
+    #[test]
+    fn the_export_button_has_a_tooltip_key() {
+        assert!(KO.iter().any(|(k, _)| *k == "log.save_tip"));
+        assert!(EN.iter().any(|(k, _)| *k == "log.save_tip"));
+    }
 
     /// The selected row has the light blue background only; nothing is filled with the strong
     /// accent across the row (ARCHITECTURE §12.12).
@@ -2531,7 +2848,15 @@ mod tests {
         let t = texts(&out);
         assert!(t.iter().any(|(x, _)| x == "127.0.0.1"));
         assert!(!has_text(&out, "127.0.0.1:0"));
-        assert_eq!(t.iter().filter(|(x, _)| x == LEN_NONE).count(), 3);
+        // Three length cells, and the summary row's direction cell (GM-31); the two result rows
+        // keep "RX".
+        assert_eq!(t.iter().filter(|(x, _)| x == LEN_NONE).count(), 4);
+        assert_eq!(
+            t.iter()
+                .filter(|(x, _)| x == dir_short(Direction::Rx))
+                .count(),
+            2
+        );
         // The dump header has no length either.
         let time = format_time(SystemTime::UNIX_EPOCH);
         let header = both("log.dump_entry_ping").map(|v| {
@@ -2543,6 +2868,16 @@ mod tests {
         // The summary row is the last row.
         let summary = s.log.get(3).unwrap().summary.clone().unwrap();
         assert!(has_text(&out, &summary), "{summary}");
+        // Selected, the summary row's dump header has no direction either (GM-31).
+        s.view.selected = Some(3);
+        frame_with(&ctx, screen(), s, &mut a);
+        let out = frame_with(&ctx, screen(), s, &mut a);
+        let header = both("log.dump_entry_ping").map(|v| {
+            v.replace("{time}", &time)
+                .replace("{peer}", "127.0.0.1")
+                .replace("{dir}", LEN_NONE)
+        });
+        assert!(header.iter().any(|h| has_text(&out, h)), "{header:?}");
     }
 
     #[test]
@@ -2885,6 +3220,46 @@ mod tests {
         let shown = texts(&out);
         assert_eq!(shown.iter().filter(|(x, _)| *x == sentence).count(), 2);
         assert!(!has_key_text(&out, "log.dump_zero"));
+        set_lang(Lang::En);
+    }
+
+    /// A failed connect to a host name has no address: the peer column shows the dash, an IP
+    /// target keeps its address, and a ping row (port 0, real address) keeps its IP.
+    #[test]
+    fn a_row_without_a_peer_shows_a_dash() {
+        assert_eq!(peer_string(None, "0.0.0.0:0".parse().unwrap()), LEN_NONE);
+        assert_eq!(peer_string(None, "[::]:0".parse().unwrap()), LEN_NONE);
+        assert_eq!(
+            peer_string(None, "192.0.2.7:443".parse().unwrap()),
+            "192.0.2.7:443"
+        );
+        assert_eq!(
+            peer_string(None, "127.0.0.1:0".parse().unwrap()),
+            "127.0.0.1"
+        );
+    }
+
+    /// RULES LOG-5: the sentence of a failed connect attempt, in both languages, and its red dot.
+    #[test]
+    fn a_connect_failed_row_has_its_sentence_and_a_red_dot() {
+        use crate::infra::i18n::{Lang, set_lang, set_lang_test_lock};
+        let _lang = set_lang_test_lock();
+        let event = LogEvent::ConnectFailed(sock_core::CoreError {
+            code: sock_core::ErrorCode::ConnectRefused,
+            message: "connect 127.0.0.1:5000".into(),
+        });
+        let kind = client_kind();
+        set_lang(Lang::En);
+        assert_eq!(
+            event_text(&kind, &event),
+            "Connection failed \u{b7} The peer refused the connection"
+        );
+        set_lang(Lang::Ko);
+        assert_eq!(
+            event_text(&kind, &event),
+            "\u{c5f0}\u{acb0} \u{c2e4}\u{d328} \u{b7} \u{c0c1}\u{b300}\u{ac00} \u{c5f0}\u{acb0}\u{c744} \u{ac70}\u{bd80}\u{d588}\u{c2b5}\u{b2c8}\u{b2e4}"
+        );
+        assert_eq!(event_dot(&event), Dot::Failed);
         set_lang(Lang::En);
     }
 }

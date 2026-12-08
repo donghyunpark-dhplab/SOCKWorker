@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::SystemTime;
 
 use sock_core::addr::{parse_ip, parse_socket_addr};
@@ -7,9 +7,9 @@ use sock_core::limits::{REPEAT_COUNT_MAX, REPEAT_INTERVAL_MS_MAX, REPEAT_INTERVA
 use sock_core::logbuf::{LogBuffer, LogEvent};
 use sock_core::stats::Counters;
 use sock_core::{
-    CapturedPacket, CloseReason, Command, ConnId, CoreError, DataChunk, Direction, Event,
-    PingResult, Repeat, SendId, SendOutcome, SendTarget, SessionId, SessionKind, SessionState,
-    TlsInfo,
+    CapturedPacket, CloseReason, Command, ConnId, CoreError, DataChunk, Direction, ErrorCode,
+    Event, PingResult, Repeat, SendId, SendOutcome, SendTarget, SessionId, SessionKind,
+    SessionState, TlsInfo,
 };
 
 use super::rows::{
@@ -155,6 +155,8 @@ impl SessionModel {
                 Some(ping_stats_summary(&self.ping_run)),
                 None,
             );
+            // The summary has no direction: the filters leave it to All (GM-31).
+            self.view.summary_seqs.push(seq);
             self.view.on_push(&self.log, seq);
         }
     }
@@ -191,6 +193,28 @@ impl SessionModel {
             return;
         }
         let seq = self.log.push_event(at, conn, peer, event);
+        self.view.on_push(&self.log, seq);
+    }
+
+    /// One log row for a failed connect attempt of a TCP or TLS client (RULES LOG-5). The peer is
+    /// the configured address when it is an IP literal, else none. No row for other kinds.
+    fn add_connect_failed(&mut self, at: SystemTime, error: CoreError) {
+        let cfg = match &self.kind {
+            SessionKind::TcpClient(c) => c,
+            SessionKind::TlsClient(c) => &c.tcp,
+            _ => return,
+        };
+        // The configuration check fails with ErrorCode::Io and "open session N: ..." (sock-core
+        // control.rs `open`); that is no connect attempt, so no row.
+        if error.code == ErrorCode::Io && error.message.starts_with("open session ") {
+            return;
+        }
+        // A host name is not resolved here: no peer (the unspecified address, port 0).
+        let peer = match parse_ip(&cfg.host) {
+            Ok(ip) => SocketAddr::new(ip, cfg.port),
+            Err(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+        };
+        let seq = self.log.push_connect_failed(at, peer, error);
         self.view.on_push(&self.log, seq);
     }
 
@@ -250,10 +274,11 @@ impl Model {
 
     pub fn apply(&mut self, ev: Event) {
         match ev {
-            Event::SessionState { session, state, .. } => {
+            Event::SessionState { session, state, at } => {
                 let Some(s) = self.session_mut(session) else {
                     return;
                 };
+                let was_opening = s.state == SessionState::Opening;
                 let failed = match &state {
                     SessionState::Opening => None,
                     SessionState::Open { local } => {
@@ -270,6 +295,10 @@ impl Model {
                         }
                     }
                 };
+                // A client that fails while Opening failed to connect (RULES LOG-5).
+                if was_opening && let Some(error) = &failed {
+                    s.add_connect_failed(at, error.clone());
+                }
                 s.state = state;
                 if let Some(error) = failed {
                     self.push_notice(Some(session), NoticeLevel::Error, error);
@@ -588,7 +617,7 @@ mod tests {
     use sock_core::addr::AddrError;
     use sock_core::codec::{CodecError, CodecErrorKind, LineEnding};
     use sock_core::limits::{LOG_ENTRY_OVERHEAD, REPEAT_COUNT_DEFAULT, REPEAT_INTERVAL_MS_DEFAULT};
-    use sock_core::{ErrorCode, TcpClientConfig, TcpServerConfig, UdpConfig};
+    use sock_core::{TcpClientConfig, TcpServerConfig, UdpConfig};
 
     const CAP: usize = 1 << 20;
     const T0: SystemTime = SystemTime::UNIX_EPOCH;
@@ -2148,6 +2177,28 @@ mod tests {
         [fill(crate::i18n::log::KO), fill(crate::i18n::log::EN)]
     }
 
+    /// The run's summary row has no direction: in All only, not in Rx or Tx; result rows stay Rx
+    /// (GM-31).
+    #[test]
+    fn the_ping_summary_row_is_in_neither_rx_nor_tx() {
+        use crate::model::DirFilter;
+        let (mut m, id) = open_model(ping_kind()); // count 5
+        m.apply(replies(id, 1, 5));
+        let sess = sm(&mut m, id);
+        assert_eq!(sess.view.summary_seqs, [6]);
+        assert_eq!(sess.view.rows(&sess.log), &[1, 2, 3, 4, 5, 6]);
+        for (dir, want) in [
+            (DirFilter::Rx, vec![1, 2, 3, 4, 5]),
+            (DirFilter::Tx, vec![]),
+            (DirFilter::All, vec![1, 2, 3, 4, 5, 6]),
+        ] {
+            sess.view.dir = dir;
+            sess.view.refilter(&sess.log);
+            assert_eq!(sess.view.rows(&sess.log), want.as_slice(), "{dir:?}");
+        }
+        assert_eq!(sess.log.get(1).unwrap().dir, Direction::Rx);
+    }
+
     /// Results = count (the engine session still open) is "finished", with one summary row at the
     /// end of the log (ARCHITECTURE §12.6).
     #[test]
@@ -2254,5 +2305,94 @@ mod tests {
         assert_eq!(sess.log.get(2).unwrap().summary, None, "only receives");
         assert_eq!(sess.counters.rx_bytes, 28);
         assert_eq!(sess.last_rx_peer, Some(addr(0)));
+    }
+
+    fn refused() -> CloseReason {
+        CloseReason::Failed(err(ErrorCode::ConnectRefused))
+    }
+
+    /// RULES LOG-5: a TCP or TLS client that fails while Opening gets one connect-failed row (no
+    /// connection, the configured peer, the error); one that fails after it was Open does not.
+    #[test]
+    fn a_failed_connect_adds_one_row_for_tcp_and_tls_clients() {
+        for kind in [client_kind(), tls_client_kind()] {
+            let mut m = Model::new(CAP);
+            let Command::Open { session: id, .. } = m.open_session(kind.clone()) else {
+                panic!("open_session must return Open");
+            };
+            m.apply(closed_ev(id, refused()));
+            let sess = sm(&mut m, id);
+            assert_eq!(sess.log.len(), 1, "{kind:?}");
+            let e = sess.log.get(1).unwrap();
+            assert_eq!(
+                e.event,
+                Some(LogEvent::ConnectFailed(err(ErrorCode::ConnectRefused)))
+            );
+            assert_eq!((e.conn, e.peer, e.at), (None, addr(5000), T0));
+            assert_eq!(
+                sess.view.rows(&sess.log),
+                &[1],
+                "shown under the default filter"
+            );
+            // The toast and the state are as before.
+            assert!(matches!(sess.state, SessionState::Closed { .. }));
+            assert_eq!(m.notices.len(), 1);
+            // Reopening and failing again: a second row.
+            m.reopen(id).unwrap();
+            m.apply(closed_ev(id, refused()));
+            assert_eq!(s(&m, id).log.len(), 2);
+            // Open, then a failure: no connect-failed row.
+            m.reopen(id).unwrap();
+            m.apply(open_ev(id));
+            m.apply(closed_ev(id, refused()));
+            assert_eq!(s(&m, id).log.len(), 2, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_open_of_other_kinds_adds_no_connect_failed_row() {
+        for kind in [udp_kind(), server_kind(), tls_server_kind()] {
+            let mut m = Model::new(CAP);
+            let Command::Open { session: id, .. } = m.open_session(kind.clone()) else {
+                panic!("open_session must return Open");
+            };
+            m.apply(closed_ev(id, refused()));
+            assert_eq!(s(&m, id).log.len(), 0, "{kind:?}");
+        }
+        // A client closed by the user while Opening is no failure either.
+        let mut m = Model::new(CAP);
+        let Command::Open { session: id, .. } = m.open_session(client_kind()) else {
+            panic!("open_session must return Open");
+        };
+        m.apply(closed_ev(id, CloseReason::ByUser));
+        assert_eq!(s(&m, id).log.len(), 0);
+    }
+
+    /// The configuration check fails before any connect attempt: no row. A host name target has
+    /// no peer on its row (the unspecified address, port 0).
+    #[test]
+    fn a_config_check_failure_adds_no_row_and_a_host_name_has_no_peer() {
+        let mut m = Model::new(CAP);
+        let Command::Open { session: id, .. } = m.open_session(client_kind()) else {
+            panic!("open_session must return Open");
+        };
+        let checked = CloseReason::Failed(CoreError {
+            code: ErrorCode::Io,
+            message: "open session 1: connect timeout 0 ms is outside 1..=2".to_string(),
+        });
+        m.apply(closed_ev(id, checked));
+        assert_eq!(s(&m, id).log.len(), 0);
+
+        let SessionKind::TcpClient(mut cfg) = client_kind() else {
+            unreachable!()
+        };
+        cfg.host = "example.invalid".to_string();
+        let Command::Open { session: id, .. } = m.open_session(SessionKind::TcpClient(cfg)) else {
+            panic!("open_session must return Open");
+        };
+        m.apply(closed_ev(id, refused()));
+        let e = s(&m, id).log.get(1).unwrap();
+        assert!(matches!(e.event, Some(LogEvent::ConnectFailed(_))));
+        assert_eq!(e.peer, SocketAddr::from(([0, 0, 0, 0], 0)));
     }
 }

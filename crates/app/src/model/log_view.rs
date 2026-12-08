@@ -29,6 +29,8 @@ pub struct LogView {
     pub paused_at: Option<u64>,
     pub autoscroll: bool,
     pub selected: Option<u64>,
+    /// The seqs of the summary rows ping runs leave (no direction: in neither Rx nor Tx).
+    pub summary_seqs: Vec<u64>,
     /// Seqs that pass the filter, ascending. Only `visible[start..]` is live;
     /// the part before `start` holds evicted seqs not yet compacted away.
     visible: Vec<u64>,
@@ -46,6 +48,7 @@ impl LogView {
             paused_at: None,
             autoscroll: true,
             selected: None,
+            summary_seqs: Vec::new(),
             visible: Vec::new(),
             start: 0,
         }
@@ -69,14 +72,17 @@ impl LogView {
         self.visible.clear();
         self.start = 0;
         let (dir, conn) = (self.dir, self.conn);
-        self.visible
-            .extend(log.iter().filter(|e| passes(dir, conn, e)).map(|e| e.seq));
+        self.visible.extend(
+            log.iter()
+                .filter(|e| passes(dir, conn, &self.summary_seqs, e))
+                .map(|e| e.seq),
+        );
     }
 
     /// Notes the entry `seq` that was just pushed to `log`.
     pub(super) fn on_push(&mut self, log: &LogBuffer, seq: u64) {
         if let Some(e) = log.get(seq)
-            && passes(self.dir, self.conn, e)
+            && passes(self.dir, self.conn, &self.summary_seqs, e)
         {
             self.visible.push(seq);
         }
@@ -95,6 +101,7 @@ impl LogView {
         match log.first_seq() {
             None => self.clear_rows(),
             Some(first) => {
+                self.summary_seqs.retain(|&s| s >= first);
                 let gone = self.visible[self.start..].partition_point(|&s| s < first);
                 self.start += gone;
                 // Compacts once the dead prefix is at least half the list, so
@@ -108,10 +115,11 @@ impl LogView {
     }
 }
 
-fn passes(dir: DirFilter, conn: ConnFilter, e: &LogEntry) -> bool {
+fn passes(dir: DirFilter, conn: ConnFilter, summary: &[u64], e: &LogEntry) -> bool {
     // A packet of unknown direction is in neither Rx nor Tx, only in All; nor is a connection row
     // (ARCHITECTURE §12.6).
-    let known = e.packet.is_none_or(|p| p.dir_known) && e.event.is_none();
+    let known =
+        e.packet.is_none_or(|p| p.dir_known) && e.event.is_none() && !summary.contains(&e.seq);
     let dir_ok = match dir {
         DirFilter::All => true,
         DirFilter::Rx => known && e.dir == Direction::Rx,

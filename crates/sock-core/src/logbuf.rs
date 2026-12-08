@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::time::SystemTime;
 
 use crate::limits::LOG_ENTRY_OVERHEAD;
-use crate::types::{CloseReason, ConnId, DataChunk, Direction, LinkType};
+use crate::types::{CloseReason, ConnId, CoreError, DataChunk, Direction, LinkType};
 
 /// What a connection row records (ARCHITECTURE §6.3). The app turns it into text in the current
 /// language.
@@ -16,6 +16,8 @@ pub enum LogEvent {
         local: SocketAddr,
     },
     Closed(CloseReason),
+    /// A client's connect attempt failed (RULES LOG-5). The row has no connection.
+    ConnectFailed(CoreError),
 }
 
 /// What a captured packet row keeps besides its bytes (ARCHITECTURE §6.3).
@@ -60,7 +62,9 @@ pub struct LogBuffer {
 fn entry_cost(e: &LogEntry) -> usize {
     let summary = e.summary.as_ref().map_or(0, String::len);
     let event = match &e.event {
-        Some(LogEvent::Closed(CloseReason::Failed(err))) => err.message.len(),
+        Some(LogEvent::Closed(CloseReason::Failed(err)) | LogEvent::ConnectFailed(err)) => {
+            err.message.len()
+        }
         Some(LogEvent::Opened { .. } | LogEvent::Closed(_)) | None => 0,
     };
     e.bytes
@@ -147,6 +151,28 @@ impl LogBuffer {
             summary: None,
             packet: None,
             event: Some(event),
+        })
+    }
+
+    /// A failed connect attempt's row (RULES LOG-5): like `push_event` but with no connection.
+    pub fn push_connect_failed(
+        &mut self,
+        at: SystemTime,
+        peer: SocketAddr,
+        error: CoreError,
+    ) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.add(LogEntry {
+            seq,
+            at,
+            conn: None,
+            peer,
+            dir: Direction::Rx,
+            bytes: Vec::new(),
+            summary: None,
+            packet: None,
+            event: Some(LogEvent::ConnectFailed(error)),
         })
     }
 
@@ -512,6 +538,22 @@ mod tests {
         let closed = LogEvent::Closed(CloseReason::ByPeer);
         assert_eq!(b.push_event(at, ConnId(4), peer, closed), 4);
         assert_eq!(b.push(&chunk(1)), 5);
+    }
+
+    #[test]
+    fn push_connect_failed_has_no_conn_and_counts_the_message() {
+        let mut b = LogBuffer::new(1 << 20);
+        let peer: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let error = crate::types::CoreError {
+            code: crate::types::ErrorCode::ConnectRefused,
+            message: "refused".to_string(),
+        };
+        assert_eq!(b.push_connect_failed(UNIX_EPOCH, peer, error.clone()), 1);
+        let e = b.get(1).unwrap();
+        assert_eq!((e.conn, e.peer, e.dir), (None, peer, Direction::Rx));
+        assert!(e.bytes.is_empty() && e.summary.is_none() && e.packet.is_none());
+        assert_eq!(e.event, Some(LogEvent::ConnectFailed(error)));
+        assert_eq!(b.used_bytes(), "refused".len() + LOG_ENTRY_OVERHEAD);
     }
 
     #[test]

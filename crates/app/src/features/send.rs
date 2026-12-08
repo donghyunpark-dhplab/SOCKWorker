@@ -1114,7 +1114,7 @@ mod tests {
         assert_eq!(tx.t("send.send"), "보내기");
         assert_eq!(
             Texts::Table(crate::i18n::session::EN).tf("send.reply_tip", &[("peer", "p")]),
-            "Use the peer that sent last (p) as the remote address."
+            "Use the peer that sent last (p) as the destination address."
         );
         assert!(!error_text_in(tx, &ComposeError::RepeatRange).contains('{'));
     }

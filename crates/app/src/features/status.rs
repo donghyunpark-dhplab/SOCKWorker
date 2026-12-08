@@ -177,6 +177,11 @@ pub fn tf_count(key: &str, name: &str, count: u64, more: &[(&str, &str)]) -> Str
 /// Every part of the status line, in order.
 pub fn parts(s: &SessionModel) -> Vec<String> {
     let mut out = vec![state_text(s)];
+    // A paused log says how many entries it hides (the log bar no longer has the text).
+    if let Some(at) = s.view.paused_at {
+        let hidden = s.log.last_seq().map_or(0, |last| last.saturating_sub(at));
+        out.push(tf_count("log.paused_new", "count", hidden, &[]));
+    }
     if has_conns(&s.kind) {
         out.push(tf_count("status.conns", "count", s.conns.len() as u64, &[]));
     }

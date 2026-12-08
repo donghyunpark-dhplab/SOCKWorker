@@ -1037,7 +1037,7 @@ mod tests {
     #[test]
     fn xdg_rules() {
         let abs = if cfg!(windows) { "C:\\xdg" } else { "/xdg" };
-        let home = if cfg!(windows) { "C:\\home" } else { "/home/u" };
+        let home = if cfg!(windows) { "C:\\home" } else { "/home/u" }; // check-public: allow (made-up home folder of a test)
         let os = |s: &str| Some(OsString::from(s));
         assert_eq!(xdg_data_base(os(abs), os(home)), Some(PathBuf::from(abs)));
         assert_eq!(

@@ -2,15 +2,15 @@
 //! connection (TCP and TLS clients) or the target (ping), with the TLS details under a TLS
 //! connection, and the session's statistics right under them.
 //!
-//! The panel is `worker_ui::panel::SidePanel` with its default widths: it can be dragged from 200
-//! to 360 (260 at first), and in an app window narrower than 900 it starts folded to a thin strip
-//! with a show button (lucide chevron-right); open, its head has the title and the hide button
-//! (chevron-left). What the user picks is kept while the window stays on the same side of 900.
-//! SockWorker draws the contents.
+//! The panel is `worker_ui::panel::SidePanel` with SockWorker's widths ([`side_panel`]): it can be
+//! dragged from 200 to 500 (400 at first), and in an app window narrower than 1040 it starts
+//! folded to a thin strip with a show button (lucide chevron-right); open, its head has the title
+//! and the hide button (chevron-left). What the user picks is kept while the window stays on the
+//! same side of 1040. SockWorker draws the contents.
 
 use std::time::{Duration, SystemTime};
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Id, RichText};
 use sock_core::SessionKind;
 use sock_core::stats::format_bytes;
 use worker_ui::icons::ICON_SMALL;
@@ -26,14 +26,50 @@ use crate::infra::i18n::{t, tf};
 use crate::infra::icons::Icon;
 use crate::model::{SessionModel, format_ms};
 
-/// "mm:ss", or "h:mm:ss" from one hour on.
+/// Least width of the log column beside the open panel (U-2, PNL-1): the log table's least width,
+/// as 0.1.1 had it (window 900 less the panel's 260).
+pub const LOG_MIN_W: f32 = 640.0;
+
+/// The panel's widths (U-2, PNL-1). At first it is wide enough for every TLS 1.3 cipher suite
+/// name in the value column of the TLS details (the longest, TLS13_CHACHA20_POLY1305_SHA256, is
+/// 219 px with the Windows UI font, 230 px with Noto Sans on Linux; 400 leaves room for the wider
+/// English names column on both);
+/// it starts folded where the log column would be narrower than [`LOG_MIN_W`]. Dragged wider (up
+/// to 500) a value cut with "…" shows whole again.
+pub fn side_panel() -> SidePanel {
+    let default_width = 400.0;
+    SidePanel {
+        max_width: 500.0,
+        default_width,
+        fold_below: default_width + LOG_MIN_W,
+        ..SidePanel::default()
+    }
+}
+
+/// The time of a connection with units, no zero padding: "42 s", "1 min 42 s", "1 h 2 min" (the
+/// seconds are dropped from one hour on).
 pub fn format_elapsed(secs: u64) -> String {
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
     if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
+        tf(
+            "session.elapsed_h_m",
+            &[("h", &h.to_string()), ("m", &m.to_string())],
+        )
+    } else if m > 0 {
+        tf(
+            "session.elapsed_m_s",
+            &[("m", &m.to_string()), ("s", &s.to_string())],
+        )
     } else {
-        format!("{m:02}:{s:02}")
+        tf("session.elapsed_s", &[("s", &s.to_string())])
     }
+}
+
+/// A value whose spaces must not break a line: a number and its unit ("10 B", "1 min 4 s") stay on
+/// one line; the line breaks only at the spaces of the sentence around it. egui does not break at
+/// a no-break space.
+fn glued(value: &str) -> String {
+    value.replace(' ', "\u{a0}")
 }
 
 fn elapsed_secs(since: SystemTime, now: SystemTime) -> u64 {
@@ -79,9 +115,57 @@ pub fn show(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
         hide: t("log.panel_collapse"),
         show: t("log.panel_expand"),
     };
-    SidePanel::default().show(ui, "sockworker_conns", &texts, |ui| {
+    let shown = side_panel().show(ui, "sockworker_conns", &texts, |ui| {
         conn_list(ui, s, actions)
     });
+    // The width the panel takes, kept for the sessions that have none: the log bar breaks its rows
+    // for the log width a session with the panel gets (TBR-1, U-30).
+    let window_w = ui.ctx().content_rect().width();
+    let narrow = window_w < side_panel().fold_below;
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(Id::unique(PANEL_WIDTH_KEY), (narrow, shown.rect.width()));
+    });
+}
+
+const PANEL_WIDTH_KEY: &str = "sockworker_left_panel_width";
+
+/// The width the left panel takes in this window (the last one drawn on the same side of the fold
+/// width; at the start, the panel's default width when it is open, otherwise the width of its show
+/// button). For a session without the panel: what the sessions with it take off the log.
+pub fn left_panel_width(ui: &mut egui::Ui) -> f32 {
+    let ctx = ui.ctx().clone();
+    let sp = side_panel();
+    let window_w = ctx.content_rect().width();
+    let narrow = window_w < sp.fold_below;
+    if let Some((was_narrow, w)) =
+        ctx.data(|d| d.get_temp::<(bool, f32)>(Id::unique(PANEL_WIDTH_KEY)))
+        && was_narrow == narrow
+    {
+        return w;
+    }
+    let fold_id = Id::unique(("worker-ui-panel", "sockworker_conns")).with("fold");
+    if sp.is_open(&ctx, fold_id, window_w) {
+        sp.default_width
+    } else {
+        // The show button, as the panel's fold button is sized.
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("sockworker_left_panel_measure")
+                .invisible()
+                .sizing_pass(),
+        );
+        let button_w = icon_only_button(
+            &mut child,
+            worker_ui::icons::Icon::ChevronRight,
+            ICON_SMALL,
+            "",
+        )
+        .rect
+        .width();
+        // The folded strip as the crate sizes it: the button, an inner margin of 4 on both sides
+        // and 1 more (`worker_ui::panel::SidePanel::show`).
+        button_w + 2.0 * 4.0 + 1.0
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -160,9 +244,12 @@ fn conns(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
         let detail = tf(
             "session.conn_detail",
             &[
-                ("time", &format_elapsed(elapsed_secs(c.opened_at, now))),
-                ("tx", &format_bytes(c.counters.tx_bytes)),
-                ("rx", &format_bytes(c.counters.rx_bytes)),
+                (
+                    "time",
+                    &glued(&format_elapsed(elapsed_secs(c.opened_at, now))),
+                ),
+                ("tx", &glued(&format_bytes(c.counters.tx_bytes))),
+                ("rx", &glued(&format_bytes(c.counters.rx_bytes))),
             ],
         );
         ui.label(RichText::new(detail).small().weak());
@@ -549,10 +636,10 @@ mod tests {
         }
     }
 
-    /// The SHA-256 in monospace 12.5, wrapped between bytes inside the panel, with the copy button
-    /// beside it (ARCHITECTURE §12.4).
+    /// The SHA-256 is one monospace line: its first characters and a copy button, the whole value
+    /// in a tooltip, in a narrow panel too (FRM-7, U-31).
     #[test]
-    fn the_sha256_wraps_in_monospace_with_a_copy_button() {
+    fn the_sha256_is_one_line_with_a_copy_button() {
         let ctx = ctx();
         let (mut m, id) = session(tls_server(), true);
         m.apply(Event::ConnTls {
@@ -562,60 +649,158 @@ mod tests {
         });
         let s = m.session(id).unwrap();
         let mut a = Vec::new();
-        frame(&ctx, 1100.0, Vec::new(), s, &mut a);
-        let (out, _) = frame(&ctx, 1100.0, Vec::new(), s, &mut a);
-        // Open the details.
+        for w in [1100.0, side_panel().fold_below] {
+            frame(&ctx, w, Vec::new(), s, &mut a);
+            let (out, _) = frame(&ctx, w, Vec::new(), s, &mut a);
+            // Open the details (once; the state is kept).
+            if w == 1100.0 {
+                let head = texts(&out)
+                    .into_iter()
+                    .find(|(t, ..)| t.starts_with("TLSv1.3"))
+                    .map(|(_, r, ..)| r.center())
+                    .expect("TLS headline");
+                click(&ctx, w, head, s, &mut a);
+            }
+            let mut last = None;
+            for _ in 0..10 {
+                last = Some(frame(&ctx, w, Vec::new(), s, &mut a));
+            }
+            let (out, panel_right) = last.unwrap();
+            let lines: Vec<_> = texts(&out)
+                .into_iter()
+                .filter(|(t, ..)| t.starts_with("A0:A1"))
+                .collect();
+            assert_eq!(lines.len(), 1, "one label at {w}");
+            let (text, rect, size, mono) = &lines[0];
+            assert!(*mono && (*size - 12.5).abs() < 0.01, "{size} {mono}");
+            assert!(!text.contains('\n'), "one line: {text}");
+            assert!(text.ends_with('…'), "the first characters: {text}");
+            assert!(rect.right() <= panel_right, "{rect:?} in the panel");
+            let copy = texts(&out)
+                .into_iter()
+                .find(|(t, ..)| *t == Icon::Copy.char().to_string())
+                .map(|(_, r, ..)| r.center())
+                .expect("copy button");
+            assert!(copy.x > rect.right(), "beside: {copy:?} {rect:?}");
+            if w == 1100.0 {
+                let fp = new_kinds::fingerprint(&cert().sha256);
+                click(&ctx, w, copy, s, &mut a);
+                assert_eq!(a, [Action::Copy(fp)]);
+            }
+        }
+    }
+
+    /// U-2, PNL-1 and U-31 at the default window: the open panel leaves the log column at least
+    /// `LOG_MIN_W`; the longest TLS 1.3 cipher suite name is whole in the value column; the
+    /// validity is two lines, the line broken only between the two dates. Both languages.
+    #[test]
+    fn the_default_panel_shows_every_tls13_cipher_and_the_validity_on_two_lines() {
+        use crate::infra::i18n::{Lang, set_lang, set_lang_test_lock};
+        let _lang = set_lang_test_lock();
+        for lang in [Lang::Ko, Lang::En] {
+            set_lang(lang);
+            let ctx = ctx();
+            let (mut m, id) = session(tls_server(), true);
+            let mut info = tls_info(false, true);
+            info.cipher = "TLS13_CHACHA20_POLY1305_SHA256".into();
+            m.apply(Event::ConnTls {
+                session: id,
+                conn: ConnId(3),
+                info,
+            });
+            let s = m.session(id).unwrap();
+            let mut a = Vec::new();
+            let w = 1100.0;
+            frame(&ctx, w, Vec::new(), s, &mut a);
+            let (out, log_left) = frame(&ctx, w, Vec::new(), s, &mut a);
+            assert!(
+                w - log_left >= LOG_MIN_W,
+                "log column {} at {w}",
+                w - log_left
+            );
+            let head = texts(&out)
+                .into_iter()
+                .find(|(t, ..)| t.starts_with("TLSv1.3"))
+                .map(|(_, r, ..)| r.center())
+                .expect("TLS headline");
+            click(&ctx, w, head, s, &mut a);
+            let mut last = None;
+            for _ in 0..10 {
+                last = Some(frame(&ctx, w, Vec::new(), s, &mut a));
+            }
+            let (out, panel_right) = last.unwrap();
+            let t = texts(&out);
+            let cipher = t
+                .iter()
+                .find(|(x, ..)| x.starts_with("TLS13_CHACHA20"))
+                .expect("the cipher suite");
+            assert_eq!(cipher.0, "TLS13_CHACHA20_POLY1305_SHA256", "{lang:?}");
+            assert!(cipher.1.right() <= panel_right, "{lang:?} {:?}", cipher.1);
+            let start = t
+                .iter()
+                .find(|(x, ..)| x == "2026-12-04T00:00:00Z ~")
+                .expect("the start line");
+            let end = t
+                .iter()
+                .find(|(x, ..)| x == "2027-12-04T00:00:00Z")
+                .expect("the end line");
+            assert!(end.1.top() >= start.1.bottom() - 0.5, "{lang:?} two lines");
+            assert!(
+                (end.1.left() - start.1.left()).abs() < 0.5,
+                "same value column"
+            );
+        }
+    }
+
+    /// The ALPN result "not selected by the server" is a sentence: at the default width it wraps in
+    /// the value column, whole, instead of being cut with "…" (GM-45).
+    #[test]
+    fn the_alpn_sentence_wraps_instead_of_being_cut() {
+        use crate::infra::i18n::{Lang, set_lang, set_lang_test_lock};
+        let _lang = set_lang_test_lock();
+        set_lang(Lang::En);
+        let ctx = ctx();
+        let SessionKind::TlsClient(mut cfg) = tls_client(TlsVerify::Off) else {
+            unreachable!()
+        };
+        cfg.alpn = vec!["h2".into()];
+        let (mut m, id) = session(SessionKind::TlsClient(cfg), true);
+        m.apply(Event::ConnTls {
+            session: id,
+            conn: ConnId(3),
+            info: tls_info(false, false),
+        });
+        let s = m.session(id).unwrap();
+        let mut a = Vec::new();
+        let w = 1100.0;
+        frame(&ctx, w, Vec::new(), s, &mut a);
+        let (out, _) = frame(&ctx, w, Vec::new(), s, &mut a);
         let head = texts(&out)
             .into_iter()
             .find(|(t, ..)| t.starts_with("TLSv1.3"))
             .map(|(_, r, ..)| r.center())
             .expect("TLS headline");
-        click(&ctx, 1100.0, head, s, &mut a);
-        // Past the opening animation.
+        click(&ctx, w, head, s, &mut a);
         let mut last = None;
         for _ in 0..10 {
-            last = Some(frame(&ctx, 1100.0, Vec::new(), s, &mut a));
+            last = Some(frame(&ctx, w, Vec::new(), s, &mut a));
         }
         let (out, panel_right) = last.unwrap();
-        let fp = new_kinds::fingerprint(&cert().sha256);
-        let lines: Vec<_> = texts(&out)
+        let sentence = crate::infra::i18n::t("session.tls_alpn_not_selected");
+        let shown: String = texts(&out)
             .into_iter()
-            .filter(|(t, ..)| t.starts_with("A0:A1"))
-            .collect();
-        assert_eq!(lines.len(), 1, "one label");
-        let (text, rect, size, mono) = &lines[0];
-        assert!(*mono && (*size - 12.5).abs() < 0.01, "{size} {mono}");
-        assert!(text.lines().count() > 1, "wrapped: {text}");
-        assert_eq!(text.replace('\n', ""), fp, "breaks between bytes only");
-        assert!(
-            rect.right() <= panel_right,
-            "{rect:?} inside the panel ({panel_right})"
-        );
-        // The copy button: its icon (an icon-only button).
-        let copy = texts(&out)
+            .filter(|(t, ..)| sentence.starts_with(t.split('\n').next().unwrap_or_default()))
+            .map(|(t, ..)| t)
+            .next()
+            .expect("the ALPN sentence");
+        assert!(!shown.contains('…'), "not cut: {shown}");
+        assert_eq!(shown.replace('\n', " "), sentence);
+        let rect = texts(&out)
             .into_iter()
-            .find(|(t, ..)| *t == Icon::Copy.char().to_string())
-            .map(|(_, r, ..)| r.center())
-            .expect("copy button");
-        assert!(
-            copy.x > rect.right() && copy.y < rect.bottom(),
-            "beside: {copy:?} {rect:?}"
-        );
-        click(&ctx, 1100.0, copy, s, &mut a);
-        assert_eq!(a, [Action::Copy(fp)]);
-    }
-
-    #[test]
-    fn fingerprint_lines_break_between_bytes() {
-        let sha = cert().sha256;
-        let all = new_kinds::fingerprint(&sha);
-        for per_line in [1, 5, 8, 16, 32, 40] {
-            let text = new_kinds::fingerprint_lines(&sha, per_line);
-            assert_eq!(text.replace('\n', ""), all, "{per_line}");
-            let first = text.lines().next().unwrap();
-            assert!(first.len() <= 3 * per_line.min(32), "{first}");
-        }
-        assert_eq!(new_kinds::fingerprint_lines(&sha, 0).lines().count(), 32);
+            .find(|(t, ..)| *t == shown)
+            .map(|(_, r, ..)| r)
+            .unwrap();
+        assert!(rect.right() <= panel_right, "{rect:?} in the panel");
     }
 
     /// Ping has the same panel: its target and its numbers (ARCHITECTURE §12.4).
@@ -662,13 +847,32 @@ mod tests {
         assert!(dot, "gray dot");
     }
 
+    /// A number and its unit never break apart in the connection line ("10 / B" on two lines).
+    #[test]
+    fn values_of_the_connection_line_keep_number_and_unit_together() {
+        assert_eq!(glued("10 B"), "10\u{a0}B");
+        assert_eq!(glued("1 min 4 s"), "1\u{a0}min\u{a0}4\u{a0}s");
+        assert!(!glued(&format_bytes(12_345)).contains(' '));
+    }
+
     #[test]
     fn elapsed_time_format() {
-        assert_eq!(format_elapsed(0), "00:00");
-        assert_eq!(format_elapsed(83), "01:23");
-        assert_eq!(format_elapsed(3599), "59:59");
-        assert_eq!(format_elapsed(3600), "1:00:00");
-        assert_eq!(format_elapsed(90061), "25:01:01");
+        use crate::infra::i18n::{Lang, set_lang, set_lang_test_lock};
+        let _lang = set_lang_test_lock();
+        let cases = [
+            (0, "0\u{cd08}", "0 s"),
+            (42, "42\u{cd08}", "42 s"),
+            (102, "1\u{bd84} 42\u{cd08}", "1 min 42 s"),
+            (3599, "59\u{bd84} 59\u{cd08}", "59 min 59 s"),
+            (3722, "1\u{c2dc}\u{ac04} 2\u{bd84}", "1 h 2 min"),
+            (90061, "25\u{c2dc}\u{ac04} 1\u{bd84}", "25 h 1 min"),
+        ];
+        for (secs, ko, en) in cases {
+            set_lang(Lang::Ko);
+            assert_eq!(format_elapsed(secs), ko);
+            set_lang(Lang::En);
+            assert_eq!(format_elapsed(secs), en);
+        }
         let t0 = SystemTime::UNIX_EPOCH;
         assert_eq!(
             elapsed_secs(t0 + Duration::from_secs(5), t0),

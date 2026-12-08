@@ -24,6 +24,7 @@ use sock_core::{
 };
 use worker_ui::fold::Fold;
 use worker_ui::icons::ICON_SMALL;
+use worker_ui::value;
 use worker_ui::widgets::{
     Choice, FactsGrid, NoticeKind, icon_only_button, notice_band, primary_button,
 };
@@ -1367,20 +1368,77 @@ fn tls_facts(ui: &egui::Ui, tx: Texts) -> FactsGrid {
     FactsGrid::new(name_w, value_w)
 }
 
-/// The fingerprint in lines of `per_line` bytes, each line but the last ending in ":" (the
-/// lines break between bytes, never inside one).
-pub(super) fn fingerprint_lines(sha256: &[u8; 32], per_line: usize) -> String {
-    let lines: Vec<String> = sha256
-        .chunks(per_line.max(1))
-        .map(|chunk| {
-            chunk
-                .iter()
-                .map(|b| format!("{b:02X}"))
-                .collect::<Vec<_>>()
-                .join(":")
+/// How many characters of the SHA-256 (with its colons) show before "…": eight bytes.
+const FINGERPRINT_SHOWN: usize = 23;
+
+/// A row whose value is an identifier or a date: one line, cut with "…" when the column is too
+/// narrow, the whole value in a tooltip (FRM-7, U-31).
+fn unbroken_row(ui: &mut egui::Ui, grid: &FactsGrid, name: &str, text: &str) {
+    grid.row(ui, name, |ui| {
+        value::unbroken_value(ui, RichText::new(text).strong());
+    });
+}
+
+/// The pieces of a list value (SAN names, the RDNs of a DN) split after each ", ": every piece but
+/// the last keeps its comma.
+fn comma_pieces(text: &str) -> Vec<String> {
+    let parts: Vec<&str> = text.split(", ").collect();
+    let last = parts.len() - 1;
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i < last {
+                format!("{p},")
+            } else {
+                (*p).to_owned()
+            }
         })
-        .collect();
-    lines.join(":\n")
+        .collect()
+}
+
+/// A row whose value is a list of pieces (SAN names, the RDNs of a DN): lines break only between
+/// pieces, never inside one; a piece wider than the column alone is cut with "…" and shows whole in
+/// a tooltip (FRM-7, U-31).
+fn pieces_row(ui: &mut egui::Ui, grid: &FactsGrid, name: &str, text: &str) {
+    let pieces = comma_pieces(text);
+    grid.row(ui, name, |ui| {
+        let width = ui.available_width();
+        let measure = |ui: &egui::Ui, s: &str| {
+            egui::WidgetText::from(RichText::new(s).strong())
+                .into_galley(
+                    ui,
+                    Some(TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Body,
+                )
+                .size()
+                .x
+        };
+        let gap = measure(ui, " ");
+        // Greedy lines of whole pieces.
+        let mut lines: Vec<Vec<&String>> = vec![Vec::new()];
+        let mut used = 0.0_f32;
+        for p in &pieces {
+            let w = measure(ui, p);
+            let cur = lines.last_mut().expect("a line");
+            if !cur.is_empty() && used + gap + w > width - 1.0 {
+                lines.push(vec![p]);
+                used = w;
+            } else {
+                used += if cur.is_empty() { 0.0 } else { gap } + w;
+                cur.push(p);
+            }
+        }
+        for line in lines {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for p in line {
+                    value::unbroken_value(ui, RichText::new(p.as_str()).strong());
+                }
+            });
+        }
+    });
 }
 
 /// A certificate: its title as a subheading, then its rows in the grid.
@@ -1393,36 +1451,47 @@ fn cert_rows(
     actions: &mut Vec<Action>,
 ) {
     grid.heading(ui, title);
-    grid.text_row(ui, tx.t("session.cert_subject"), &c.subject);
-    grid.text_row(ui, tx.t("session.cert_issuer"), &c.issuer);
-    grid.text_row(
-        ui,
-        tx.t("session.cert_valid"),
-        &format!("{} ~ {}", c.not_before, c.not_after),
-    );
-    if !c.sans.is_empty() {
-        grid.text_row(ui, tx.t("session.cert_sans"), &c.sans.join(", "));
-    }
-    // The SHA-256 in the monospace size (12.5), wrapped between bytes to the value column, with
-    // the copy button beside it (ARCHITECTURE §12.4).
-    let fp = fingerprint(&c.sha256);
-    grid.row(ui, SHA256_NAME, |ui| {
-        ui.horizontal_top(|ui| {
-            let pad = ui.spacing().button_padding;
-            let copy_w = ICON_SMALL + 2.0 * pad.x.max(pad.y) + 2.0;
-            let text_w = ui.available_width() - copy_w - ui.spacing().item_spacing.x;
-            let mono = egui::TextStyle::Monospace.resolve(ui.style());
-            let char_w = ui.ctx().fonts_mut(|f| f.glyph_width(&mono, '0')).max(1.0);
-            // "AB:" is three characters a byte.
-            let per_line = ((text_w / (3.0 * char_w)).floor() as usize).clamp(1, 32);
-            ui.add(egui::Label::new(
-                RichText::new(fingerprint_lines(&c.sha256, per_line)).monospace(),
-            ));
-            if icon_only_button(ui, Icon::Copy, ICON_SMALL, tx.t("session.cert_copy")).clicked() {
-                actions.push(Action::Copy(fp.clone()));
-            }
+    pieces_row(ui, grid, tx.t("session.cert_subject"), &c.subject);
+    pieces_row(ui, grid, tx.t("session.cert_issuer"), &c.issuer);
+    // The start and the end on two lines: the line breaks only between the two dates, never inside
+    // one (U-31); a date wider than the column is cut with "…" and shown whole in a tooltip.
+    grid.row(ui, tx.t("session.cert_valid"), |ui| {
+        ui.vertical(|ui| {
+            value::unbroken_value(ui, RichText::new(format!("{} ~", c.not_before)).strong());
+            value::unbroken_value(ui, RichText::new(c.not_after.as_str()).strong());
         });
     });
+    if !c.sans.is_empty() {
+        pieces_row(ui, grid, tx.t("session.cert_sans"), &c.sans.join(", "));
+    }
+    // The SHA-256 in the monospace size: its first characters and a copy button, the whole value
+    // in a tooltip (FRM-7, U-31; ARCHITECTURE §12.4).
+    let fp = fingerprint(&c.sha256);
+    grid.row(ui, SHA256_NAME, |ui| {
+        let f = value::fingerprint(
+            ui,
+            RichText::new(fp.as_str()).monospace(),
+            FINGERPRINT_SHOWN,
+            tx.t("session.cert_copy"),
+        );
+        if f.copy.clicked() {
+            actions.push(Action::Copy(fp.clone()));
+        }
+    });
+}
+
+/// The ALPN row of the TLS details. A client session: the negotiated protocol, otherwise why there
+/// is none ("not offered" when its list is empty, "not selected" when the server chose none). A
+/// server session: the protocol, or the empty-value mark.
+fn alpn_shown(tx: Texts, kind: &SessionKind, info: &TlsInfo) -> String {
+    match (&info.alpn, kind) {
+        (Some(alpn), _) => alpn.clone(),
+        (None, SessionKind::TlsClient(c)) if c.alpn.is_empty() => {
+            tx.t("session.tls_alpn_not_offered").to_owned()
+        }
+        (None, SessionKind::TlsClient(_)) => tx.t("session.tls_alpn_not_selected").to_owned(),
+        (None, _) => NO_VALUE.to_owned(),
+    }
 }
 
 /// A fold under a connection (`worker_ui::fold::Fold`): version, cipher, ALPN, SNI, the
@@ -1458,18 +1527,24 @@ pub(super) fn tls_details(
         .show(ui, |ui| {
             let grid = tls_facts(ui, tx);
             let row = |ui: &mut egui::Ui, key: &str, value: &str| {
-                grid.text_row(ui, tx.t(key), value);
+                unbroken_row(ui, &grid, tx.t(key), value);
             };
             row(ui, "session.tls_version", &info.version);
             row(ui, "session.tls_cipher", &info.cipher);
             if let Some(kx) = &info.kx_group {
                 row(ui, "session.tls_kx", kx);
             }
-            row(
-                ui,
-                "session.tls_alpn",
-                info.alpn.as_deref().unwrap_or(NO_VALUE),
-            );
+            let alpn = alpn_shown(tx, kind, info);
+            if info.alpn.is_some() || alpn == NO_VALUE {
+                // A protocol name is an identifier: never broken (FRM-7, U-31).
+                row(ui, "session.tls_alpn", &alpn);
+            } else {
+                // "Not selected by the server" is a sentence, not an identifier: it wraps in the
+                // value column instead of being cut (GM-45).
+                grid.row(ui, tx.t("session.tls_alpn"), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&alpn).strong()).wrap());
+                });
+            }
             row(
                 ui,
                 "session.tls_sni",
@@ -1959,9 +2034,109 @@ mod tests {
             "sudo setcap cap_net_raw=ep '/usr/bin/sockworker'"
         );
         assert_eq!(
-            setcap_command(std::path::Path::new("/home/a'b/sw")),
-            "sudo setcap cap_net_raw=ep '/home/a'\\''b/sw'"
+            setcap_command(std::path::Path::new("/home/a'b/sw")), // check-public: allow (made-up path of the setcap quoting test)
+            "sudo setcap cap_net_raw=ep '/home/a'\\''b/sw'" // check-public: allow (same made-up path, quoted)
         );
+    }
+
+    /// The ALPN row of a client says why there is no protocol; a server keeps the mark.
+    #[test]
+    fn the_alpn_row_says_why_a_client_has_none() {
+        let tx = Texts::Table(crate::i18n::session::EN);
+        let info = |alpn: Option<&str>| TlsInfo {
+            version: "TLSv1.3".into(),
+            cipher: "TLS13_AES_128_GCM_SHA256".into(),
+            kx_group: None,
+            alpn: alpn.map(str::to_owned),
+            sni: None,
+            peer_chain: Vec::new(),
+            verified: true,
+            own_self_signed: None,
+        };
+        let Ok(SessionKind::TlsClient(mut c)) = form(KindChoice::TlsClient).build() else {
+            panic!("a TLS client")
+        };
+        assert!(c.alpn.is_empty());
+        let offered_none = SessionKind::TlsClient(c.clone());
+        c.alpn = vec!["h2".into()];
+        let offered = SessionKind::TlsClient(c);
+        assert_eq!(alpn_shown(tx, &offered, &info(Some("h2"))), "h2");
+        assert_eq!(alpn_shown(tx, &offered_none, &info(None)), "Not offered");
+        assert_eq!(
+            alpn_shown(tx, &offered, &info(None)),
+            "Not selected by the server"
+        );
+        let Ok(server) = form(KindChoice::TlsServer).build() else {
+            panic!("a TLS server")
+        };
+        assert_eq!(alpn_shown(tx, &server, &info(None)), NO_VALUE);
+    }
+
+    #[test]
+    fn comma_pieces_keep_their_commas() {
+        assert_eq!(comma_pieces("CN=a"), ["CN=a"]);
+        assert_eq!(
+            comma_pieces("CN=a, O=Example Ltd, C=KR"),
+            ["CN=a,", "O=Example Ltd,", "C=KR"]
+        );
+    }
+
+    /// In a narrow column the lines break only between SAN names and RDNs, never inside one; a
+    /// piece wider than the column alone is cut with "…" (FRM-7, U-31).
+    #[test]
+    fn san_names_and_rdns_are_not_broken_inside() {
+        let ctx = egui::Context::default();
+        crate::infra::fonts::install(&ctx);
+        crate::infra::theme::apply(&ctx, crate::infra::settings::ThemeSetting::Light);
+        let dn = "CN=SockWorker Test, O=Example Ltd, OU=Network Tools, C=KR";
+        let sans = format!("localhost, host.example.com, {}", "x".repeat(80));
+        for width in [300.0, 220.0, 170.0] {
+            let out = worker_ui::test_support::run_frame(&ctx, |ui| {
+                ui.set_width(width);
+                let grid = FactsGrid::new(40.0, width - 48.0);
+                pieces_row(ui, &grid, "DN", dn);
+                pieces_row(ui, &grid, "SAN", &sans);
+            });
+            let mut galleys = Vec::new();
+            for c in &out.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    galleys.push(t.galley.clone());
+                }
+            }
+            for rdn in comma_pieces(dn) {
+                let g = galleys
+                    .iter()
+                    .find(|g| g.text() == rdn)
+                    .unwrap_or_else(|| panic!("{width}: {rdn} whole in one label"));
+                assert_eq!(g.rows.len(), 1, "{width}: {rdn} on one line");
+            }
+            for name in ["localhost,", "host.example.com,"] {
+                assert!(
+                    galleys.iter().any(|g| g.text() == name && !g.elided),
+                    "{width}: {name}"
+                );
+            }
+            let long = galleys
+                .iter()
+                .find(|g| g.text().starts_with("xxxx"))
+                .expect("the long name");
+            assert!(
+                long.elided && long.rows.len() == 1,
+                "{width}: cut on one line"
+            );
+            // Narrower columns need more lines: the rows of pieces differ in height.
+            let tops: std::collections::BTreeSet<i32> = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text().starts_with("CN=") => {
+                        Some(t.pos.y as i32)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(tops.len(), 1);
+        }
     }
 
     #[test]

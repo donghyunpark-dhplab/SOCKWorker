@@ -289,6 +289,49 @@ mod tests {
         }
     }
 
+    /// Glossary decisions of 0.2.0 (GM-28, GM-29, GM-44 to GM-46): an address typed in is the
+    /// destination, not the "remote" one; nothing "listens" outside the state name; the bind field
+    /// is named by what it does with the word in brackets; a connection's age has units (never
+    /// "01:42", which reads as a time of day); the ALPN result is a sentence, never a dash.
+    #[test]
+    fn glossary_words_of_0_2_0() {
+        for a in AREAS {
+            for (k, v) in a.ko {
+                assert!(!v.contains("원격 주소"), "{k}: {v}");
+                assert!(!v.contains("바인드 주소"), "{k}: {v}");
+                assert!(!v.contains("듣는"), "{k}: {v}");
+            }
+            for (k, v) in a.en {
+                assert!(!v.to_lowercase().contains("remote address"), "{k}: {v}");
+            }
+        }
+        let session = AREAS
+            .iter()
+            .find(|a| a.ko.iter().any(|(k, _)| *k == "session.conn_detail"))
+            .expect("session area");
+        let ko = |key| text(session.ko, key);
+        let en = |key| text(session.en, key);
+        assert!(ko("session.conn_detail").starts_with("연결된 지 {time}"));
+        assert!(en("session.conn_detail").starts_with("Connected for {time}"));
+        for key in [
+            "session.elapsed_s",
+            "session.elapsed_m_s",
+            "session.elapsed_h_m",
+        ] {
+            assert!(!ko(key).contains(':') && !en(key).contains(':'), "{key}");
+        }
+        for key in [
+            "session.tls_alpn_not_offered",
+            "session.tls_alpn_not_selected",
+        ] {
+            for v in [ko(key), en(key)] {
+                assert!(v.chars().any(char::is_alphabetic), "{key}: {v}");
+                assert!(!v.contains('–') && !v.contains('-'), "{key}: {v}");
+            }
+        }
+        assert_eq!(ko("session.bind"), "받을 주소(바인드)");
+    }
+
     #[test]
     fn ko_and_en_have_the_same_keys_in_every_area() {
         for a in AREAS {

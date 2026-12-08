@@ -63,7 +63,7 @@ not end the session, shown as a toast).
 ### 2.1 Crates and folders
 
 ```
-Cargo.toml              workspace: resolver 3, edition 2024, rust-version 1.95, version 0.1.1
+Cargo.toml              workspace: resolver 3, edition 2024, rust-version 1.95, version 0.2.0
 .cargo/config.toml      Windows MSVC: C runtime linked into the exe (§17.1)
 crates/sock-core/       library: contract, engine, pure helpers; no UI
   src/types.rs limits.rs engine.rs          contract (§3), limits (§4), Engine (§5)

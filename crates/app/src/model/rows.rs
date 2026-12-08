@@ -84,7 +84,7 @@ impl PingStats {
 }
 
 /// The row at the end of a ping run (ARCHITECTURE §12.6), in the app's language
-/// (`log.ping_stats_rtt`): "ping statistics: sent 5, received 5, loss 0%, round trip
+/// (`log.ping_stats_rtt`): "ping statistics: sent 5, replies 5, loss 0%, round trip
 /// min/avg/max 0.10/0.20/0.30 ms" (`log.ping_stats`, without the round trip, when nothing
 /// answered).
 pub fn ping_stats_summary(p: &PingStats) -> String {
@@ -372,7 +372,7 @@ mod tests {
     }
 
     /// The ping run summary (`log.ping_stats_rtt`, ARCHITECTURE §12.6): "ping statistics: sent 5,
-    /// received 5, loss 0%, round trip min/avg/max …".
+    /// replies 5, loss 0%, round trip min/avg/max …".
     #[test]
     fn the_ping_run_summary_has_counts_loss_and_round_trips() {
         let mut st = PingStats::default();
@@ -397,7 +397,7 @@ mod tests {
         assert!(want.contains(&text), "{text} not in {want:?}");
         assert_eq!(
             want[0],
-            "ping 통계: 보냄 4, 받음 3, 손실 25%, 왕복 최소/평균/최대 0.10/0.20/0.30 ms"
+            "ping 통계: 보냄 4, 응답 3, 손실 25%, 왕복 최소/평균/최대 0.10/0.20/0.30 ms"
         );
 
         // Nothing answered: no round trip.

@@ -539,7 +539,7 @@ impl App {
         let tab = sessions::session_tab_name(s);
         let header = format!("SockWorker {} log, {}", env!("CARGO_PKG_VERSION"), tab);
         // Connection rows in the current language (ARCHITECTURE §7.1).
-        let text = export_rows(&s.log, format, &header, &|event| {
+        let text = export_rows(&s.log, &s.view.summary_seqs, format, &header, &|event| {
             log_view::event_text(&s.kind, event)
         });
         let job = SaveJob {
@@ -893,6 +893,7 @@ pub fn safe_file_name(tab: &str) -> String {
 /// `export_log` writes so itself). A connection row (ARCHITECTURE §7.1) has `fmt_event`'s sentence.
 fn export_rows(
     log: &LogBuffer,
+    summary_seqs: &[u64],
     format: ExportFormat,
     header: &str,
     fmt_event: &dyn Fn(&LogEvent) -> String,
@@ -913,6 +914,17 @@ fn export_rows(
     // One line per entry: `to_text_escaped` and `to_hex` never put a line break or a tab in it,
     // and `export_log` keeps a summary or a sentence on one line.
     for (line, e) in lines.zip(log.iter()) {
+        // A ping run's summary row has no direction: "-" like a connection row (GM-31).
+        let line = if summary_seqs.contains(&e.seq) {
+            let mut fields: Vec<&str> = line.splitn(3, '\t').collect();
+            if fields.len() == 3 {
+                fields[1] = "-";
+            }
+            std::borrow::Cow::Owned(fields.join("\t"))
+        } else {
+            std::borrow::Cow::Borrowed(line)
+        };
+        let line = line.as_ref();
         // Text of a packet row: its summary in place of the escaped bytes.
         let summary = e
             .summary
@@ -1786,6 +1798,37 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A ping run's summary row has "-" in the direction column; a result row keeps "RX" (GM-31).
+    #[test]
+    fn the_ping_summary_row_has_no_direction_in_the_export() {
+        let mut log = sock_core::logbuf::LogBuffer::new(1 << 20);
+        let mut push = |summary: &str| {
+            log.push_entry(
+                SystemTime::UNIX_EPOCH,
+                None,
+                addr(0),
+                Direction::Rx,
+                Vec::new(),
+                Some(summary.into()),
+                None,
+            )
+        };
+        let result = push("timeout seq=4");
+        let run = push("run summary");
+        let no_event = |_: &LogEvent| String::new();
+        for format in [ExportFormat::Text, ExportFormat::Hex] {
+            let text = export_rows(&log, &[run], format, "H", &no_event);
+            let lines: Vec<Vec<&str>> = text
+                .lines()
+                .skip(1)
+                .map(|l| l.split('\t').collect())
+                .collect();
+            assert_eq!(lines[(result - 1) as usize][1], "RX");
+            assert_eq!(lines[(run - 1) as usize][1], "-");
+            assert_eq!(lines[(run - 1) as usize][5], "run summary");
+        }
+    }
+
     #[test]
     fn text_export_shows_summaries() {
         let mut log = sock_core::logbuf::LogBuffer::new(1 << 20);
@@ -1801,14 +1844,14 @@ mod tests {
         );
         packet_entry(&mut log, LinkType::Raw, vec![0x45, 0x00]);
         let no_event = |_: &LogEvent| String::new();
-        let text = export_rows(&log, ExportFormat::Text, "H", &no_event);
+        let text = export_rows(&log, &[], ExportFormat::Text, "H", &no_event);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "# H");
         assert!(lines[1].ends_with("\thi"));
         assert!(lines[2].ends_with("\t0\ttimeout seq=4"), "{}", lines[2]);
         assert!(lines[3].ends_with("\t2\tpkt"), "{}", lines[3]);
-        let hex = export_rows(&log, ExportFormat::Hex, "H", &no_event);
+        let hex = export_rows(&log, &[], ExportFormat::Hex, "H", &no_event);
         let lines: Vec<&str> = hex.lines().collect();
         assert!(
             lines[2].ends_with("\ttimeout seq=4"),
@@ -2857,9 +2900,10 @@ mod tests {
         app.engine = Some(engine);
     }
 
-    /// Drains events until `done` holds (at most 5 s).
+    /// Drains events until `done` holds (at most 15 s: a refused connect on Windows loopback takes
+    /// about 2 s, longer when the whole suite runs in parallel).
     fn wait_for(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(15);
         while !done(app) {
             assert!(Instant::now() < until, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(5));
@@ -2961,5 +3005,163 @@ mod tests {
         eframe::App::on_exit(&mut app, None);
         assert_eq!(app.engine.as_ref().unwrap().live_threads(), 0);
         wait_for(&mut app, "backlog back to 0", |a| backlog(a) == 0);
+    }
+
+    /// A port nothing listens on (bound, then released).
+    fn closed_port() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    }
+
+    /// The connect-failed rows of a session's log.
+    fn connect_failed_rows(app: &App, id: SessionId) -> Vec<sock_core::logbuf::LogEntry> {
+        let log = &app.model.session(id).unwrap().log;
+        log.iter()
+            .filter(|e| matches!(e.event, Some(LogEvent::ConnectFailed(_))))
+            .cloned()
+            .collect()
+    }
+
+    /// RULES LOG-5: a failed connect attempt of a TCP client is a log row with the refusal, also
+    /// after reopening, and it is in the text and hex exports.
+    #[test]
+    fn a_refused_tcp_connect_is_a_log_row_and_is_exported() {
+        let _lang = i18n::set_lang_test_lock();
+        i18n::set_lang(i18n::Lang::En);
+        // Another test running at the same time can bind the released port and accept the
+        // connect; then the round is tried again with a new port.
+        for _ in 0..3 {
+            if refused_tcp_connect_round() {
+                return;
+            }
+        }
+        panic!("every released port was taken by another test");
+    }
+
+    /// Whether the session is open: its connect was accepted (the port was taken meanwhile).
+    fn is_open(app: &App, id: SessionId) -> bool {
+        matches!(
+            app.model.session(id).unwrap().state,
+            SessionState::Open { .. }
+        )
+    }
+
+    /// One round of `a_refused_tcp_connect_is_a_log_row_and_is_exported`. False when a connect
+    /// was accepted instead of refused.
+    fn refused_tcp_connect_round() -> bool {
+        let mut app = engine_app();
+        let port = closed_port();
+        let SessionKind::TcpClient(mut cfg) = client_kind() else {
+            unreachable!()
+        };
+        cfg.port = port;
+        act_engine(&mut app, Action::OpenSession(SessionKind::TcpClient(cfg)));
+        let id = app.model.active.unwrap();
+        wait_for(&mut app, "client closed", |a| {
+            is_open(a, id)
+                || matches!(
+                    a.model.session(id).unwrap().state,
+                    SessionState::Closed { .. }
+                )
+        });
+        if is_open(&app, id) {
+            return false;
+        }
+        let rows = connect_failed_rows(&app, id);
+        assert_eq!(rows.len(), 1);
+        let Some(LogEvent::ConnectFailed(e)) = &rows[0].event else {
+            unreachable!()
+        };
+        assert_eq!(e.code, sock_core::ErrorCode::ConnectRefused);
+        assert_eq!(rows[0].peer, addr(port));
+        assert_eq!(rows[0].conn, None);
+        assert_eq!(app.model.session(id).unwrap().log.len(), 1);
+
+        // Reopening and failing again adds a second row.
+        let cmd = app.model.reopen(id).unwrap();
+        app.engine.as_ref().unwrap().submit(cmd);
+        wait_for(&mut app, "second failure", |a| {
+            is_open(a, id) || connect_failed_rows(a, id).len() == 2
+        });
+        if is_open(&app, id) {
+            return false;
+        }
+
+        let s = app.model.session(id).unwrap();
+        for format in [ExportFormat::Text, ExportFormat::Hex] {
+            let text = export_rows(&s.log, &s.view.summary_seqs, format, "H", &|event| {
+                log_view::event_text(&s.kind, event)
+            });
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.len(), 3, "{text}");
+            for line in &lines[1..] {
+                let want = format!(
+                    "\t-\t127.0.0.1:{port}\t-\t0\tConnection failed \u{b7} The peer refused the connection"
+                );
+                assert!(line.ends_with(&want), "{line}");
+            }
+        }
+        true
+    }
+
+    /// The same for a TLS client: the connect is refused before any handshake.
+    #[test]
+    fn a_refused_tls_connect_is_a_log_row() {
+        // As above: a round whose port was taken meanwhile is tried again.
+        for _ in 0..3 {
+            if refused_tls_connect_round() {
+                return;
+            }
+        }
+        panic!("every released port was taken by another test");
+    }
+
+    fn refused_tls_connect_round() -> bool {
+        use sock_core::{TlsClientConfig, TlsVerify, TlsVersions};
+        let mut app = engine_app();
+        let SessionKind::TcpClient(mut tcp) = client_kind() else {
+            unreachable!()
+        };
+        tcp.port = closed_port();
+        let kind = SessionKind::TlsClient(TlsClientConfig {
+            tcp,
+            server_name: None,
+            verify: TlsVerify::Off,
+            versions: TlsVersions::Any,
+            alpn: Vec::new(),
+            identity: None,
+        });
+        act_engine(&mut app, Action::OpenSession(kind));
+        let id = app.model.active.unwrap();
+        // A TLS client is open only after its handshake; a taken port accepts the TCP connect and
+        // then fails the handshake, which is a connect-failed row with another code.
+        wait_for(&mut app, "a failed TLS connect row", |a| {
+            connect_failed_rows(a, id).len() == 1
+        });
+        let rows = connect_failed_rows(&app, id);
+        let Some(LogEvent::ConnectFailed(e)) = &rows[0].event else {
+            unreachable!()
+        };
+        e.code == sock_core::ErrorCode::ConnectRefused
+    }
+
+    /// UDP (and a server's bind failure) make no connect-failed row.
+    #[test]
+    fn a_failed_udp_open_makes_no_connect_failed_row() {
+        let (mut app, tx) = test_app(temp_dir("udp-no-row"));
+        let id = open(&mut app, udp_kind());
+        tx.emit(Event::SessionState {
+            session: id,
+            state: SessionState::Closed {
+                reason: sock_core::CloseReason::Failed(sock_core::CoreError {
+                    code: sock_core::ErrorCode::AddrInUse,
+                    message: "bind".into(),
+                }),
+            },
+            at: SystemTime::now(),
+        });
+        app.drain_events();
+        assert!(connect_failed_rows(&app, id).is_empty());
+        assert!(app.model.session(id).unwrap().log.is_empty());
     }
 }

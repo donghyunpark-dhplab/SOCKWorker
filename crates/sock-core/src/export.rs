@@ -41,6 +41,13 @@ pub fn export_log<'a>(
             Some(c) => format!("#{}", c.0),
             None => "-".to_string(),
         };
+        // No peer: a row without a connection whose address is unspecified with port 0 (a failed
+        // connect to a host name, ARCHITECTURE §12.6).
+        let peer = if e.conn.is_none() && e.peer.ip().is_unspecified() && e.peer.port() == 0 {
+            "-".to_string()
+        } else {
+            e.peer.to_string()
+        };
         let content = match (&e.event, &e.summary, format) {
             (Some(event), _, _) => one_line(&fmt_event(event)),
             (None, Some(summary), _) if e.bytes.is_empty() => one_line(summary),
@@ -53,7 +60,7 @@ pub fn export_log<'a>(
             "{}\t{}\t{}\t{}\t{}\t{}",
             fmt_time(e.at),
             dir,
-            e.peer,
+            peer,
             conn,
             e.bytes.len(),
             content
@@ -91,6 +98,7 @@ mod tests {
         match e {
             LogEvent::Opened { local } => format!("open {local}"),
             LogEvent::Closed(_) => "closed".to_string(),
+            LogEvent::ConnectFailed(_) => "connect failed".to_string(),
         }
     }
 
@@ -184,6 +192,28 @@ mod tests {
         assert_eq!(out, "# H\nT\t-\t127.0.0.1:50311\t#3\t0\ta b c\n");
     }
 
+    #[test]
+    fn export_connect_failed_row_has_no_conn() {
+        let mut failed = event_entry(LogEvent::ConnectFailed(crate::types::CoreError {
+            code: crate::types::ErrorCode::ConnectRefused,
+            message: "m".to_string(),
+        }));
+        failed.conn = None;
+        for format in [ExportFormat::Text, ExportFormat::Hex] {
+            let out = export_log([&failed].into_iter(), format, "H", &fmt_t, &fmt_e);
+            assert_eq!(out, "# H\nT\t-\t127.0.0.1:50311\t-\t0\tconnect failed\n");
+        }
+        // A host name target has no address: the peer column is "-", not "0.0.0.0:0".
+        failed.peer = "0.0.0.0:0".parse().unwrap();
+        let out = export_log(
+            [&failed].into_iter(),
+            ExportFormat::Text,
+            "H",
+            &fmt_t,
+            &fmt_e,
+        );
+        assert_eq!(out, "# H\nT\t-\t-\t-\t0\tconnect failed\n");
+    }
     #[test]
     fn export_ping_row_content_is_its_summary() {
         let mut ping = entry(None, Direction::Rx, &[]);

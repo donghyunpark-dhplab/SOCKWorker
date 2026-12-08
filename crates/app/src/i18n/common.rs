@@ -124,7 +124,7 @@ pub const KO: &[(&str, &str)] = &[
     // lines under an engine notice (ARCHITECTURE §12.9)
     (
         "toast.hint_connect_refused",
-        "상대 주소와 포트가 맞는지, 그 포트에서 듣는 프로그램이 있는지 확인하세요.",
+        "상대 주소와 포트가 맞는지, 그 포트에서 연결을 기다리는 프로그램이 있는지 확인하세요.",
     ),
     (
         "toast.hint_connect_timeout",
@@ -278,7 +278,7 @@ pub const EN: &[(&str, &str)] = &[
     // lines under an engine notice (ARCHITECTURE §12.9)
     (
         "toast.hint_connect_refused",
-        "Check the peer's address and port, and that a program is listening on that port.",
+        "Check the peer's address and port, and that a program is waiting for connections on that port.",
     ),
     (
         "toast.hint_connect_timeout",

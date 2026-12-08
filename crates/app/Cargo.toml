@@ -17,11 +17,11 @@ path = "src/main.rs"
 sock-core = { workspace = true }
 eframe = { workspace = true }
 # The UI parts shared by the Worker series (theme, widgets, icons, fonts, toasts).
-worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "1877e79affc288a9127a9191c898e08511f4581e" }
+worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "0e2c76169f9b526db9468914c2cd5ab0ea9c014a" }
 
 [dev-dependencies]
 # `test_support`: one egui pass without a window, and the lucide source check.
-worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "1877e79affc288a9127a9191c898e08511f4581e", features = ["test-support"] }
+worker-ui = { git = "https://github.com/donghyunpark-dhplab/WorkerUI", rev = "0e2c76169f9b526db9468914c2cd5ab0ea9c014a", features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { workspace = true, features = ["x11", "wayland"] }

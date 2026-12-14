@@ -145,7 +145,7 @@ check_glibc "$BIN"
 echo "== User path check"
 # The binary must not hold the home folder or the account name (ASCII; the build has no UTF-16).
 hits=0
-for needle in "$HOME" "/home/" "${USER:-}"; do  # check-public: allow (needles of the user path check)
+for needle in "$HOME" "/home/" ".cargo" "${USER:-}"; do  # check-public: allow (needles of the user path check)
     [ -n "$needle" ] || continue
     n=$(grep -c -a -F -- "$needle" "$BIN" || true)
     if [ "$n" -gt 0 ]; then

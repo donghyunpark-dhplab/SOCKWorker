@@ -61,7 +61,7 @@ pub const KO: &[(&str, &str)] = &[
     ("log.col_peer", "상대"),
     ("log.col_len", "길이"),
     ("log.col_content", "내용"),
-    ("log.col_content_ping", "내용 (ping 출력 형식)"),
+    ("log.col_content_ping", "내용 (ping)"),
     ("log.rx", "RX"),
     ("log.tx", "TX"),
     // row menu
@@ -134,6 +134,7 @@ pub const KO: &[(&str, &str)] = &[
     ("log.event_closed_failed", "연결 끊김 · {error}"),
     ("log.event_connect_failed", "연결 실패 · {error}"),
     ("log.dump_entry_event", "{time} · {peer}"),
+    ("log.tls_handshake", "TLS 연결 설정 완료: {info}"),
 ];
 
 pub const EN: &[(&str, &str)] = &[
@@ -185,7 +186,7 @@ pub const EN: &[(&str, &str)] = &[
     ("log.col_peer", "Peer"),
     ("log.col_len", "Length"),
     ("log.col_content", "Content"),
-    ("log.col_content_ping", "Content (ping output format)"),
+    ("log.col_content_ping", "Content (ping)"),
     ("log.rx", "RX"),
     ("log.tx", "TX"),
     // row menu
@@ -252,4 +253,5 @@ pub const EN: &[(&str, &str)] = &[
     ("log.event_closed_failed", "Disconnected · {error}"),
     ("log.event_connect_failed", "Connection failed · {error}"),
     ("log.dump_entry_event", "{time} · {peer}"),
+    ("log.tls_handshake", "TLS handshake complete: {info}"),
 ];

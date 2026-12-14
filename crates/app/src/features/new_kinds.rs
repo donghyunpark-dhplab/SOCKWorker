@@ -1186,6 +1186,7 @@ fn capture_rows(ui: &mut egui::Ui, fc: &mut FormCtx<'_>, form: &mut NewSessionFo
             .width(w)
             .truncate()
             .show_ui(ui, |ui| {
+                worker_ui::widgets::menu_items(ui);
                 ui.set_max_width(w);
                 ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
                 ui.selectable_value(&mut e.cap_iface, None, tx.t("session.capture_loopback"));
@@ -1229,7 +1230,7 @@ fn capture_rows(ui: &mut egui::Ui, fc: &mut FormCtx<'_>, form: &mut NewSessionFo
     let on_interface = e.cap_iface.is_some();
     fc.below(ui, |ui| {
         ui.add_enabled_ui(on_interface, |ui| {
-            ui.checkbox(&mut e.cap_promisc, tx.t("session.promiscuous"))
+            worker_ui::widgets::checkbox(ui, &mut e.cap_promisc, tx.t("session.promiscuous"))
                 .on_hover_text(tx.t("session.tip_promiscuous"))
                 .on_disabled_hover_text(tx.t("session.promiscuous_loopback"));
         });
@@ -1300,11 +1301,11 @@ fn foreign_confirm(ui: &mut egui::Ui, tx: Texts, e: &mut ExtForm) {
                 .wrap(),
             );
             ui.horizontal(|ui| {
-                if ui.button(tx.t("session.raw_foreign_allow")).clicked() {
+                if worker_ui::widgets::button(ui, tx.t("session.raw_foreign_allow")).clicked() {
                     e.raw_foreign = true;
                     e.raw_foreign_asking = false;
                 }
-                if ui.button(tx.t("session.raw_foreign_cancel")).clicked() {
+                if worker_ui::widgets::button(ui, tx.t("session.raw_foreign_cancel")).clicked() {
                     e.raw_foreign = false;
                     e.raw_foreign_asking = false;
                 }
@@ -1339,15 +1340,20 @@ pub fn tls_headline(info: &TlsInfo) -> String {
 /// The value of a TLS detail the connection does not have (no ALPN, no SNI): the empty-value
 /// mark, an en dash, as in the log (ARCHITECTURE §12.5).
 const NO_VALUE: &str = "–";
+/// A certificate date for the grid: the "T" of the ISO text becomes a space and the "Z" goes (the name of
+/// the row says UTC).
+pub(super) fn utc_shown(iso: &str) -> String {
+    iso.trim_end_matches('Z').replacen('T', " ", 1)
+}
+
 /// The name of the fingerprint row (the same in every language).
 const SHA256_NAME: &str = "SHA-256";
 /// The names of the TLS details (ARCHITECTURE §12.4), besides `SHA256_NAME`: the name column is
 /// as wide as the widest of them, so every value starts on one line.
-const TLS_DETAIL_NAMES: [&str; 9] = [
-    "session.tls_version",
-    "session.tls_cipher",
+const TLS_DETAIL_NAMES: [&str; 8] = [
     "session.tls_kx",
     "session.tls_alpn",
+    "session.tls_alpn_offered",
     "session.tls_sni",
     "session.cert_subject",
     "session.cert_issuer",
@@ -1431,7 +1437,7 @@ fn pieces_row(ui: &mut egui::Ui, grid: &FactsGrid, name: &str, text: &str) {
             }
         }
         for line in lines {
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for p in line {
                     value::unbroken_value(ui, RichText::new(p.as_str()).strong());
@@ -1457,8 +1463,11 @@ fn cert_rows(
     // one (U-31); a date wider than the column is cut with "…" and shown whole in a tooltip.
     grid.row(ui, tx.t("session.cert_valid"), |ui| {
         ui.vertical(|ui| {
-            value::unbroken_value(ui, RichText::new(format!("{} ~", c.not_before)).strong());
-            value::unbroken_value(ui, RichText::new(c.not_after.as_str()).strong());
+            value::unbroken_value(
+                ui,
+                RichText::new(format!("{} ~", utc_shown(&c.not_before))).strong(),
+            );
+            value::unbroken_value(ui, RichText::new(utc_shown(&c.not_after)).strong());
         });
     });
     if !c.sans.is_empty() {
@@ -1474,6 +1483,11 @@ fn cert_rows(
             FINGERPRINT_SHOWN,
             tx.t("session.cert_copy"),
         );
+        // The form of the text the button copies, under the whole value (which the value shows
+        // when it is cut) and under the button's name; egui stacks tooltips of one widget.
+        let tip = tx.t("session.cert_copy_tip");
+        f.value.on_hover_text(tip);
+        f.copy.clone().on_hover_text(tip);
         if f.copy.clicked() {
             actions.push(Action::Copy(fp.clone()));
         }
@@ -1529,21 +1543,27 @@ pub(super) fn tls_details(
             let row = |ui: &mut egui::Ui, key: &str, value: &str| {
                 unbroken_row(ui, &grid, tx.t(key), value);
             };
-            row(ui, "session.tls_version", &info.version);
-            row(ui, "session.tls_cipher", &info.cipher);
             if let Some(kx) = &info.kx_group {
                 row(ui, "session.tls_kx", kx);
             }
             let alpn = alpn_shown(tx, kind, info);
-            if info.alpn.is_some() || alpn == NO_VALUE {
-                // A protocol name is an identifier: never broken (FRM-7, U-31).
-                row(ui, "session.tls_alpn", &alpn);
-            } else {
-                // "Not selected by the server" is a sentence, not an identifier: it wraps in the
-                // value column instead of being cut (GM-45).
-                grid.row(ui, tx.t("session.tls_alpn"), |ui| {
-                    ui.add(egui::Label::new(RichText::new(&alpn).strong()).wrap());
-                });
+            if let SessionKind::TlsClient(c) = kind
+                && !c.alpn.is_empty()
+            {
+                row(ui, "session.tls_alpn_offered", &c.alpn.join(", "));
+            }
+            // The negotiated protocol is in the line above the grid (not repeated); the grid says why
+            // there is none.
+            if info.alpn.is_none() {
+                if alpn == NO_VALUE {
+                    row(ui, "session.tls_alpn", &alpn);
+                } else {
+                    // "Not selected by the server" is a sentence, not an identifier: it wraps in
+                    // the value column instead of being cut (GM-45).
+                    grid.row(ui, tx.t("session.tls_alpn"), |ui| {
+                        ui.add(egui::Label::new(RichText::new(&alpn).strong()).wrap());
+                    });
+                }
             }
             row(
                 ui,
@@ -2137,6 +2157,15 @@ mod tests {
                 .collect();
             assert_eq!(tops.len(), 1);
         }
+    }
+
+    #[test]
+    fn certificate_dates_show_without_t_and_z() {
+        let day = format!("{}-{:02}-{:02}", 2026, 12, 4);
+        assert_eq!(
+            utc_shown(&format!("{day}T01:02:03Z")),
+            format!("{day} 01:02:03")
+        );
     }
 
     #[test]

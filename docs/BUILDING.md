@@ -256,7 +256,7 @@ The script:
    The packages therefore run on Ubuntu 22.04+, Debian 12+ and other x64 systems with glibc 2.35
    or newer;
 3. builds `dist/SockWorker-<version>-linux-x64.deb` with `cargo-deb` (metadata and dependencies in
-   `crates/app/Cargo.toml`; `fonts-noto-cjk` is only suggested);
+   `crates/app/Cargo.toml`; `fonts-noto-cjk` is only recommended);
 4. builds `dist/SockWorker-<version>-linux-x64.AppImage`. It bundles `libxkbcommon`,
    `libxkbcommon-x11` and `libxcb-xkb` from Ubuntu 22.04, with their copyright files and a
    `BUNDLED-LIBRARIES.txt`; `AppRun` uses them only when the system has no `libxkbcommon-x11`.

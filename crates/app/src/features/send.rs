@@ -170,8 +170,8 @@ fn target_label(tx: Texts, s: &SessionModel) -> String {
     match s.composer.target {
         ComposeTarget::AllConns => tx.t("send.target_all").to_owned(),
         ComposeTarget::Conn(id) => match s.conns.iter().find(|c| c.id == id) {
-            Some(c) => format!("#{} {}", id.0, c.peer),
-            None => format!("#{}", id.0),
+            Some(c) => format!("#{} {}", s.conn_no(id).0, c.peer),
+            None => format!("#{}", s.conn_no(id).0),
         },
     }
 }
@@ -329,6 +329,7 @@ fn controls_ui(ui: &mut egui::Ui, tx: Texts, s: &mut SessionModel, out: &mut Sen
         egui::ComboBox::from_id_salt(("sockworker_send_le", id.0))
             .selected_text(tx.t(line_ending_key(le)))
             .show_ui(ui, |ui| {
+                worker_ui::widgets::menu_items(ui);
                 for v in [
                     LineEnding::None,
                     LineEnding::Cr,
@@ -360,7 +361,9 @@ fn input_and_button(
     let id = s.id;
     let is_open = matches!(s.state, SessionState::Open { .. });
     let repeating = s.active_send.is_some();
-    let input_id = egui::Id::unique(("sockworker_send_input", id.0));
+    // The field takes the next automatic id (`worker_ui::widgets::text_edit` sets it), nothing
+    // is added to the `Ui` before it.
+    let input_id = ui.next_auto_id();
     if ui.memory(|m| m.has_focus(input_id)) {
         if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
             out.nav = Some(HistoryNav::Prev);
@@ -373,13 +376,11 @@ fn input_and_button(
         SendMode::Hex => tx.t("send.input_hint_hex"),
     };
     let width = (ui.available_width() - button_w - ui.spacing().item_spacing.x).max(0.0);
-    let r = ui.add(
-        egui::TextEdit::singleline(&mut s.composer.input)
-            .id(input_id)
-            .hint_text(hint)
-            .font(TextStyle::Monospace)
-            .desired_width(width),
-    );
+    let edit = egui::TextEdit::singleline(&mut s.composer.input)
+        .hint_text(hint)
+        .font(TextStyle::Monospace)
+        .desired_width(width);
+    let r = ui.add(worker_ui::widgets::text_edit(ui, edit, false));
     // Enter and the history keys are told in the tooltip, so the placeholder fits the input
     // (FRM-4).
     let r = r.on_hover_text(tx.t("send.input_tip"));
@@ -405,10 +406,13 @@ fn input_and_button(
         b
     } else {
         let label = icon_label(ui, Icon::Send, ICON_SMALL, tx.t("send.send"));
-        let b = ui
-            .add_enabled(is_open, egui::Button::new(label).min_size(size))
-            .on_hover_text(tx.t("send.send_tip"))
-            .on_disabled_hover_text(tx.t("send.not_open"));
+        let b = crate::infra::widgets::add_enabled(
+            ui,
+            is_open,
+            egui::Button::new(label).min_size(size),
+        )
+        .on_hover_text(tx.t("send.send_tip"))
+        .on_disabled_hover_text(tx.t("send.not_open"));
         if b.clicked() {
             actions.push(Action::Send(id));
         }
@@ -428,11 +432,10 @@ fn target_ui(ui: &mut egui::Ui, tx: Texts, s: &mut SessionModel, out: &mut SendO
         SessionKind::RawIp(_) => {
             ui.label(tx.t("send.raw_dest"))
                 .on_hover_text(tx.t("send.raw_dest_tip"));
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut s.composer.raw_remote)
-                    .font(TextStyle::Monospace)
-                    .desired_width(RAW_REMOTE_W),
-            );
+            let edit = egui::TextEdit::singleline(&mut s.composer.raw_remote)
+                .font(TextStyle::Monospace)
+                .desired_width(RAW_REMOTE_W);
+            let r = ui.add(worker_ui::widgets::text_edit(ui, edit, false));
             if r.changed() {
                 out.edited = true;
             }
@@ -441,11 +444,14 @@ fn target_ui(ui: &mut egui::Ui, tx: Texts, s: &mut SessionModel, out: &mut SendO
                 Some(ip) => tx.tf("send.reply_tip", &[("peer", &ip.to_string())]),
                 None => tx.t("send.reply_none").to_owned(),
             };
-            let clicked = ui
-                .add_enabled(last.is_some(), egui::Button::new(tx.t("send.reply")))
-                .on_hover_text(tip.as_str())
-                .on_disabled_hover_text(tip.as_str())
-                .clicked();
+            let clicked = crate::infra::widgets::add_enabled(
+                ui,
+                last.is_some(),
+                egui::Button::new(worker_ui::widgets::button_text(ui, tx.t("send.reply"))),
+            )
+            .on_hover_text(tip.as_str())
+            .on_disabled_hover_text(tip.as_str())
+            .clicked();
             if clicked && let Some(ip) = last {
                 s.composer.raw_remote = ip.to_string();
                 out.edited = true;
@@ -454,9 +460,11 @@ fn target_ui(ui: &mut egui::Ui, tx: Texts, s: &mut SessionModel, out: &mut SendO
         SessionKind::TcpServer(_) | SessionKind::TlsServer(_) => {
             ui.label(tx.t("send.target"));
             let before = s.composer.target;
+            let nums = s.conn_numbers();
             egui::ComboBox::from_id_salt(("sockworker_send_target", s.id.0))
                 .selected_text(target_label(tx, s))
                 .show_ui(ui, |ui| {
+                    worker_ui::widgets::menu_items(ui);
                     ui.selectable_value(
                         &mut s.composer.target,
                         ComposeTarget::AllConns,
@@ -466,7 +474,7 @@ fn target_ui(ui: &mut egui::Ui, tx: Texts, s: &mut SessionModel, out: &mut SendO
                         ui.selectable_value(
                             &mut s.composer.target,
                             ComposeTarget::Conn(c.id),
-                            format!("#{} {}", c.id.0, c.peer),
+                            format!("#{} {}", nums.no(c.id).0, c.peer),
                         );
                     }
                 });
@@ -476,11 +484,10 @@ fn target_ui(ui: &mut egui::Ui, tx: Texts, s: &mut SessionModel, out: &mut SendO
         }
         SessionKind::Udp(_) => {
             ui.label(tx.t("send.remote"));
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut s.composer.udp_remote)
-                    .font(TextStyle::Monospace)
-                    .desired_width(REMOTE_W),
-            );
+            let edit = egui::TextEdit::singleline(&mut s.composer.udp_remote)
+                .font(TextStyle::Monospace)
+                .desired_width(REMOTE_W);
+            let r = ui.add(worker_ui::widgets::text_edit(ui, edit, false));
             if r.changed() {
                 out.edited = true;
             }
@@ -489,11 +496,14 @@ fn target_ui(ui: &mut egui::Ui, tx: Texts, s: &mut SessionModel, out: &mut SendO
                 Some(p) => tx.tf("send.reply_tip", &[("peer", &p.to_string())]),
                 None => tx.t("send.reply_none").to_owned(),
             };
-            let clicked = ui
-                .add_enabled(last.is_some(), egui::Button::new(tx.t("send.reply")))
-                .on_hover_text(tip.as_str())
-                .on_disabled_hover_text(tip.as_str())
-                .clicked();
+            let clicked = crate::infra::widgets::add_enabled(
+                ui,
+                last.is_some(),
+                egui::Button::new(worker_ui::widgets::button_text(ui, tx.t("send.reply"))),
+            )
+            .on_hover_text(tip.as_str())
+            .on_disabled_hover_text(tip.as_str())
+            .clicked();
             if clicked && let Some(p) = last {
                 s.composer.udp_remote = p.to_string();
                 out.edited = true;

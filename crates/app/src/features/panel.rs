@@ -11,8 +11,8 @@
 use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, Id, RichText};
-use sock_core::SessionKind;
 use sock_core::stats::format_bytes;
+use sock_core::{CloseReason, SessionKind, SessionState};
 use worker_ui::icons::ICON_SMALL;
 use worker_ui::panel::{PanelTexts, SidePanel};
 use worker_ui::widgets::{FactsGrid, icon_only_button};
@@ -105,7 +105,9 @@ fn title(s: &SessionModel) -> String {
 /// The left panel of a session that has one (app.rs draws it before the log): the panel with its
 /// head (title and hide button) and contents when open, otherwise a thin strip with the show
 /// button. The width and the fold are kept for every session alike.
-pub fn show(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
+/// `block` is true while a card is open: the contents are disabled (SRF-2). The panel's head
+/// (title and hide button) is the crate's and takes no click under the scrim either.
+pub fn show(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>, block: bool) {
     if !has_left_panel(&s.kind) {
         return;
     }
@@ -116,6 +118,9 @@ pub fn show(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
         show: t("log.panel_expand"),
     };
     let shown = side_panel().show(ui, "sockworker_conns", &texts, |ui| {
+        if block {
+            ui.disable();
+        }
         conn_list(ui, s, actions)
     });
     // The width the panel takes, kept for the sessions that have none: the log bar breaks its rows
@@ -185,7 +190,12 @@ pub fn conn_list(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>)
                     ui.horizontal(|ui| {
                         paint_dot(ui, dot_of(s));
                         ui.add(
-                            egui::Label::new(RichText::new(c.host.as_str()).monospace()).truncate(),
+                            egui::Label::new(
+                                RichText::new(c.host.as_str())
+                                    .monospace()
+                                    .color(ui.visuals().strong_text_color()),
+                            )
+                            .truncate(),
                         );
                     });
                 }
@@ -200,7 +210,14 @@ pub fn conn_list(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>)
 /// details; time and bytes.
 fn conns(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
     if s.conns.is_empty() {
-        let text = if is_closed(s) {
+        let text = if matches!(
+            s.state,
+            SessionState::Closed {
+                reason: CloseReason::Failed(_)
+            }
+        ) {
+            "session.conns_failed"
+        } else if is_closed(s) {
             "session.conns_closed"
         } else {
             "session.conns_none"
@@ -230,7 +247,9 @@ fn conns(ui: &mut egui::Ui, s: &SessionModel, actions: &mut Vec<Action>) {
                     paint_dot(ui, Dot::Open);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(format!("#{} {}", c.id.0, c.peer)).monospace(),
+                            RichText::new(format!("#{} {}", s.conn_no(c.id).0, c.peer))
+                                .monospace()
+                                .color(ui.visuals().strong_text_color()),
                         )
                         .truncate(),
                     )
@@ -462,7 +481,7 @@ mod tests {
         };
         let mut log_left = 0.0;
         let mut out = ctx.run_ui(input, |ui| {
-            show(ui, s, actions);
+            show(ui, s, actions, false);
             log_left = egui::CentralPanel::default()
                 .show(ui, |_| {})
                 .response
@@ -601,7 +620,7 @@ mod tests {
                 .expect("statistics title");
             let conn = t
                 .iter()
-                .find(|(x, ..)| x == "#3 127.0.0.1:50311")
+                .find(|(x, ..)| x == "#1 127.0.0.1:50311")
                 .map(|(_, r, ..)| *r)
                 .expect("the connection");
             assert!(stats.top() > conn.bottom(), "{stats:?} under {conn:?}");
@@ -730,25 +749,49 @@ mod tests {
             }
             let (out, panel_right) = last.unwrap();
             let t = texts(&out);
+            // The cipher suite is in the headline only (the grid does not repeat it): whole.
             let cipher = t
                 .iter()
-                .find(|(x, ..)| x.starts_with("TLS13_CHACHA20"))
-                .expect("the cipher suite");
-            assert_eq!(cipher.0, "TLS13_CHACHA20_POLY1305_SHA256", "{lang:?}");
+                .find(|(x, ..)| x.starts_with("TLSv1.3"))
+                .expect("the headline");
+            assert!(
+                cipher.0.contains("TLS13_CHACHA20_POLY1305_SHA256"),
+                "{lang:?}"
+            );
             assert!(cipher.1.right() <= panel_right, "{lang:?} {:?}", cipher.1);
             let start = t
                 .iter()
-                .find(|(x, ..)| x == "2026-12-04T00:00:00Z ~")
+                .find(|(x, ..)| *x == format!("{} ~", new_kinds::utc_shown("2026-12-04T00:00:00Z")))
                 .expect("the start line");
             let end = t
                 .iter()
-                .find(|(x, ..)| x == "2027-12-04T00:00:00Z")
+                .find(|(x, ..)| *x == new_kinds::utc_shown("2027-12-04T00:00:00Z"))
                 .expect("the end line");
             assert!(end.1.top() >= start.1.bottom() - 0.5, "{lang:?} two lines");
             assert!(
                 (end.1.left() - start.1.left()).abs() < 0.5,
                 "same value column"
             );
+            // The name and the first line of its value are on one baseline, whatever the row.
+            for (name, value) in [
+                ("session.cert_subject", "CN=SockWorker"),
+                ("session.cert_sans", "localhost"),
+            ] {
+                let name_rect = t
+                    .iter()
+                    .find(|(x, ..)| *x == crate::infra::i18n::t(name))
+                    .unwrap_or_else(|| panic!("{name}"))
+                    .1;
+                let value_rect = t
+                    .iter()
+                    .find(|(x, ..)| *x == value)
+                    .unwrap_or_else(|| panic!("{value}"))
+                    .1;
+                assert!(
+                    (name_rect.top() - value_rect.top()).abs() < 1.5,
+                    "{lang:?} {name}: {name_rect:?} vs {value_rect:?}"
+                );
+            }
         }
     }
 
@@ -801,6 +844,39 @@ mod tests {
             .map(|(_, r, ..)| r)
             .unwrap();
         assert!(rect.right() <= panel_right, "{rect:?} in the panel");
+    }
+
+    /// A TLS server's panel shows the server name (SNI) the client sent, and the ALPN protocol it
+    /// got (in the headline; the engine reads both after the handshake).
+    #[test]
+    fn a_tls_server_panel_shows_the_clients_sni_and_alpn() {
+        let ctx = ctx();
+        let (mut m, id) = session(tls_server(), true);
+        let mut info = tls_info(false, true);
+        info.sni = Some("sni.test.example".into());
+        info.alpn = Some("h2".into());
+        m.apply(Event::ConnTls {
+            session: id,
+            conn: ConnId(3),
+            info,
+        });
+        let s = m.session(id).unwrap();
+        let mut a = Vec::new();
+        let w = 1100.0;
+        frame(&ctx, w, Vec::new(), s, &mut a);
+        let (out, _) = frame(&ctx, w, Vec::new(), s, &mut a);
+        let head = texts(&out)
+            .into_iter()
+            .find(|(t, ..)| t.starts_with("TLSv1.3"))
+            .expect("TLS headline");
+        assert!(head.0.ends_with("h2"), "{}", head.0);
+        click(&ctx, w, head.1.center(), s, &mut a);
+        let mut last = None;
+        for _ in 0..10 {
+            last = Some(frame(&ctx, w, Vec::new(), s, &mut a));
+        }
+        let t = texts(&last.unwrap().0);
+        assert!(t.iter().any(|(x, ..)| x == "sni.test.example"));
     }
 
     /// Ping has the same panel: its target and its numbers (ARCHITECTURE §12.4).

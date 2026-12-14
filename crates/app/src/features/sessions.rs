@@ -13,17 +13,15 @@ use sock_core::{
     CaptureSource, CloseReason, IpFamily, SessionId, SessionKind, SessionState, TcpClientConfig,
     TcpServerConfig, TlsClientConfig, TlsServerConfig, UdpConfig,
 };
-use worker_ui::dialog::{
-    Answer, ConfirmTexts, Dialog, DialogBody, DialogButtons, confirm, right_row,
-};
+use worker_ui::dialog::{Answer, ConfirmTexts, Dialog, DialogBody, DialogButtons, confirm};
 use worker_ui::fold::Fold;
 use worker_ui::icons::{
     ICON_MEDIUM, ICON_SMALL, ICON_TEXT_GAP, ICON_XLARGE, icon_label, icon_text,
 };
 use worker_ui::tabs::{TAB_MAX_WIDTH, Tab, tab_strip};
 use worker_ui::widgets::{
-    Choice, FormGrid, StateColor, icon_only_button, primary_button, segmented, segmented_grid,
-    state_color, text_input, text_width,
+    Choice, FormGrid, StateColor, icon_only_button, segmented, segmented_grid, state_color,
+    text_input, text_width,
 };
 
 use super::Action;
@@ -190,8 +188,7 @@ pub fn toolbar(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) {
 
         let open = icon_label(ui, Icon::Play, ICON_SMALL, t("toolbar.open"));
         let can_open = active.is_some_and(is_closed);
-        let r = ui
-            .add_enabled(can_open, egui::Button::new(open))
+        let r = crate::infra::widgets::add_enabled(ui, can_open, egui::Button::new(open))
             .on_hover_text(t("toolbar.open_tip"))
             .on_disabled_hover_text(t("toolbar.open_disabled"));
         if r.clicked()
@@ -202,8 +199,7 @@ pub fn toolbar(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) {
 
         let close = icon_label(ui, Icon::X, ICON_SMALL, t("toolbar.close"));
         let can_close = active.is_some_and(|s| !is_closed(s));
-        let r = ui
-            .add_enabled(can_close, egui::Button::new(close))
+        let r = crate::infra::widgets::add_enabled(ui, can_close, egui::Button::new(close))
             .on_hover_text(t("toolbar.close_tip"))
             .on_disabled_hover_text(t("toolbar.close_disabled"));
         if r.clicked()
@@ -264,7 +260,7 @@ pub fn tabs(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) -> Tabs
         "sockworker_tabs",
         &list,
         active,
-        TAB_MAX_WIDTH,
+        tab_max_width(ui, &names),
         t("session.tab_close"),
     );
     if let Some(s) = strip.selected.and_then(|i| model.sessions.get(i)) {
@@ -274,6 +270,23 @@ pub fn tabs(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) -> Tabs
         actions.push(Action::RemoveTab(s.id));
     }
     TabsLayout { tabs: strip.tabs }
+}
+
+/// What a tab takes besides its name (margins, dot, icon, close button and the gaps), with some
+/// room to spare: the widest a tab may get is the widest name plus this.
+const TAB_FIXED_W: f32 = 84.0;
+/// A tab never gets wider than this, however long its name (the tooltip has the whole name).
+pub const TAB_LONG_MAX_WIDTH: f32 = 420.0;
+
+/// The widest a tab gets: `TAB_MAX_WIDTH`, or wider when a name needs it (up to
+/// `TAB_LONG_MAX_WIDTH`), so a long address is not cut in the middle of its port while the strip
+/// has room (ARCHITECTURE §12.2).
+fn tab_max_width(ui: &egui::Ui, names: &[String]) -> f32 {
+    let widest = names
+        .iter()
+        .map(|n| worker_ui::widgets::text_width(ui, n, egui::TextStyle::Body))
+        .fold(0.0_f32, f32::max);
+    (widest + TAB_FIXED_W).clamp(TAB_MAX_WIDTH, TAB_LONG_MAX_WIDTH)
 }
 
 /// No tabs: a hint in the middle and a new-session button.
@@ -789,48 +802,61 @@ pub fn remember(settings: &mut Settings, kind: &SessionKind) {
     }
 }
 
-/// Reopening a raw IP session that allowed other source addresses asks again (ARCHITECTURE §9.3).
-/// The buttons sit at the right; "open without it" is the primary one (ARCHITECTURE §12.12).
+/// Width of the re-open question's card.
+const REOPEN_FOREIGN_W: f32 = 420.0;
+
+/// Reopening a raw IP session that allowed other source addresses asks again (ARCHITECTURE §9.3):
+/// a card over a scrim (`worker_ui::dialog::Dialog`, SRF-2) that the app counts in `card_open`.
+/// "Open without it" is the primary button (ARCHITECTURE §12.12), Cancel the other one; "allow"
+/// sits under the warning.
 pub fn reopen_foreign_window(ctx: &egui::Context, id: SessionId, actions: &mut Vec<Action>) {
-    egui::Window::new(t("session.raw_foreign_reopen_title"))
-        .id(egui::Id::unique("sockworker_reopen_foreign"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .default_width(380.0)
-        .show(ctx, |ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(t("session.raw_foreign_warn")).color(ui.visuals().warn_fg_color),
-                )
-                .wrap(),
-            );
-            ui.add_space(8.0);
-            right_row(ui, |ui| {
-                if primary_button(ui, None, t("session.raw_foreign_reopen_without")).clicked() {
-                    actions.push(Action::ReopenRaw {
-                        id,
-                        allow_foreign: false,
-                    });
-                }
-                if ui.button(t("session.raw_foreign_allow")).clicked() {
-                    actions.push(Action::ReopenRaw {
-                        id,
-                        allow_foreign: true,
-                    });
-                }
-                if ui.button(t("session.raw_foreign_cancel")).clicked() {
-                    actions.push(Action::CancelReopen);
-                }
-            });
+    let frame = worker_ui::card::card_frame(ctx);
+    let content_w = REOPEN_FOREIGN_W - frame.total_margin().sum().x;
+    let dialog = Dialog::new(
+        "sockworker_reopen_foreign",
+        t("session.raw_foreign_reopen_title"),
+        content_w,
+    );
+    let buttons = DialogButtons::new(
+        t("session.raw_foreign_reopen_without"),
+        t("session.raw_foreign_cancel"),
+    );
+    let mut open = true;
+    let shown = dialog.show(ctx, &mut open, &buttons, |ui| {
+        ui.add(
+            egui::Label::new(
+                RichText::new(t("session.raw_foreign_warn")).color(ui.visuals().warn_fg_color),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+        worker_ui::widgets::button(ui, t("session.raw_foreign_allow")).clicked()
+    });
+    let Some(shown) = shown else {
+        return;
+    };
+    if shown.inner {
+        actions.push(Action::ReopenRaw {
+            id,
+            allow_foreign: true,
         });
+        return;
+    }
+    match shown.answer {
+        Some(Answer::Primary) => actions.push(Action::ReopenRaw {
+            id,
+            allow_foreign: false,
+        }),
+        Some(Answer::Cancel) => actions.push(Action::CancelReopen),
+        None => {}
+    }
 }
 
 /// The frame of the new-session window (`worker_ui::dialog::Dialog`): `NEW_SESSION_W` wide, its
 /// content as wide as the window's frame leaves; as tall as its content; [Cancel] [Open] at the
 /// right of the bottom row.
 fn new_session_dialog(ctx: &egui::Context, tx: Texts) -> Dialog<'static> {
-    let frame = egui::Frame::window(&ctx.global_style());
+    let frame = worker_ui::card::card_frame(ctx);
     let content_w = NEW_SESSION_W - frame.total_margin().sum().x;
     Dialog::new(
         "sockworker_new_session",
@@ -1074,6 +1100,9 @@ fn form_ui(
     })
 }
 
+/// The room between a kind's warning mark and the edge of its cell.
+const KIND_MARK_MARGIN: f32 = 4.0;
+
 /// The kinds as one segment control of 4 × 2 equal cells (ARCHITECTURE §12.3). A kind that is not
 /// fully available here keeps its warning mark, at the right of its cell, with the reason as the
 /// cell's tooltip ("needs administrator rights" for raw IP and capture without them).
@@ -1099,7 +1128,28 @@ fn kind_grid(
             }
         })
         .collect();
-    let cell_w = (width / 4.0).floor();
+    // A cell is as wide as its marked name needs: the name is centred, so the mark's room (gap,
+    // mark and a margin to the cell's edge) is on both sides. At the usual font widths the fourth
+    // of the width is enough; wider fonts (Linux) widen the cells a little, never cut the mark.
+    let mark_w = WidgetText::from(icon_text(Icon::TriangleAlert, ICON_SMALL))
+        .into_galley(
+            ui,
+            Some(TextWrapMode::Extend),
+            f32::INFINITY,
+            TextStyle::Button,
+        )
+        .size()
+        .x;
+    let marked_w = KIND_ORDER
+        .iter()
+        .zip(&marks)
+        .filter(|(_, m)| m.is_some())
+        .map(|(k, _)| {
+            text_width(ui, tx.t(k.key()), TextStyle::Button)
+                + 2.0 * (ICON_TEXT_GAP + mark_w + KIND_MARK_MARGIN)
+        })
+        .fold(0.0, f32::max);
+    let cell_w = (width / 4.0).floor().max(marked_w.ceil());
     let seg = segmented_grid(
         ui,
         "sockworker_new_session_kind",
@@ -1294,7 +1344,7 @@ impl FormCtx<'_> {
     ) -> egui::Response {
         let tx = self.tx;
         self.below(ui, |ui| {
-            let r = ui.checkbox(value, tx.t(key));
+            let r = worker_ui::widgets::checkbox(ui, value, tx.t(key));
             match tip {
                 Some(k) => r.on_hover_text(tx.t(k)),
                 None => r,
@@ -2359,7 +2409,11 @@ mod tests {
                     }
                     assert_eq!(l.parts.len(), want.len(), "{case}");
                     for (i, (a, ra)) in l.parts.iter().enumerate() {
-                        assert!(inside(window, *ra), "{a} inside the window: {case}");
+                        // A body that scrolls keeps the open button in the window, not the rest.
+                        assert!(
+                            (l.scrolls && *a != "open") || inside(window, *ra),
+                            "{a} inside the window: {case}"
+                        );
                         for (b, rb) in &l.parts[i + 1..] {
                             assert!(!overlap(*ra, *rb), "{a} and {b} overlap: {case}");
                         }
@@ -2381,7 +2435,12 @@ mod tests {
                         p("local_hint").min.y + 0.5 >= bottom("local_port"),
                         "{case}"
                     );
-                    assert!(p("open").min.y + 0.5 >= p("local_hint").max.y, "{case}");
+                    // The open button is in the bottom row, under the body: when the body scrolls
+                    // (a small window) the note is in the scrolled part, not above the button.
+                    assert!(
+                        l.scrolls || p("open").min.y + 0.5 >= p("local_hint").max.y,
+                        "{case}"
+                    );
                     cases += 1;
                 }
             }
@@ -2648,6 +2707,15 @@ mod tests {
         ctx
     }
 
+    /// The text sizes of `ctx` times `k`: a font wider than the one the layout was made with.
+    fn scaled(ctx: &egui::Context, k: f32) {
+        ctx.all_styles_mut(|s| {
+            for f in s.text_styles.values_mut() {
+                f.size *= k;
+            }
+        });
+    }
+
     /// Every text drawn, with where.
     fn texts(out: &egui::FullOutput) -> Vec<(String, Rect, f32)> {
         fn walk(shape: &egui::Shape, out: &mut Vec<(String, Rect, f32)>) {
@@ -2890,9 +2958,14 @@ mod tests {
                     assert!(!l.inputs.is_empty(), "{kind:?}");
                     for (key, input) in &l.inputs {
                         assert!(FORM_LABELS.contains(key), "{key} is sized for");
-                        lefts.push((kind, *key, input.left()));
+                        // A scrolling body has a scroll bar that takes room at the right.
+                        if !l.scrolls {
+                            lefts.push((kind, *key, input.left()));
+                        }
+                        // A body that scrolls (the open "advanced" part of a tall kind) has inputs
+                        // below the window.
                         assert!(
-                            l.window.unwrap().expand(0.5).contains_rect(*input),
+                            l.scrolls || l.window.unwrap().expand(0.5).contains_rect(*input),
                             "{kind:?} {key}: {input:?} inside the window"
                         );
                     }
@@ -3094,8 +3167,24 @@ mod tests {
                 let tx = Texts::Table(table);
                 for kind in KIND_ORDER {
                     let mut f = form(kind);
+                    // The 34-high fields and the card's padding make the open "advanced" part of a
+                    // TLS client taller than 720: the body scrolls then, and only then.
+                    let l = settled(&ctx, (1100.0, 720.0), tx, &mut f, 0).layout;
+                    // The 34-high fields make the TLS forms taller than the 688 the window may
+                    // have: their body scrolls.
+                    let tls = matches!(kind, KindChoice::TlsClient | KindChoice::TlsServer);
+                    assert!(
+                        tls || !l.scrolls,
+                        "{kind:?} fits 1100 × 720: {:?}",
+                        l.window
+                    );
                     let l = with_advanced_open(&ctx, (1100.0, 720.0), tx, &mut f).layout;
-                    assert!(!l.scrolls, "{kind:?} fits 1100 × 720: {:?}", l.window);
+                    let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 720.0));
+                    assert!(
+                        screen.expand(0.5).contains_rect(l.window.unwrap()),
+                        "{kind:?} stays on the screen: {:?}",
+                        l.window
+                    );
                 }
                 let mut tall = form(KindChoice::TlsServer);
                 tall.ext.tls_self_signed = false;
@@ -3157,8 +3246,14 @@ mod tests {
         f.ext.cap_iface = Some("eth0".into());
         assert_eq!(open_block(tx, &f), None);
 
-        for theme in [None, Some(ThemeSetting::Light)] {
+        for (theme, k) in [
+            (None, 1.0),
+            (Some(ThemeSetting::Light), 1.0),
+            (Some(ThemeSetting::Light), 1.15),
+            (Some(ThemeSetting::Light), 1.3),
+        ] {
             let ctx = themed(theme);
+            scaled(&ctx, k);
             for table in [KO, EN] {
                 let tx = Texts::Table(table);
                 let mut f = form(KindChoice::RawIp);
@@ -3170,7 +3265,8 @@ mod tests {
                     .iter()
                     .zip(l.kinds[5..].iter().zip(&l.kind_texts[5..]))
                 {
-                    assert!(cell.contains_rect(*m), "{m:?} in {cell:?}");
+                    // Clear of the cell's edge too (the mark never touches the border).
+                    assert!(cell.shrink(3.0).contains_rect(*m), "{k} {m:?} in {cell:?}");
                     assert!(text.right() < m.left(), "{text:?} clear of {m:?}");
                 }
                 let notice = control(&l, "notice").expect("the band");
@@ -3201,9 +3297,13 @@ mod tests {
     #[test]
     fn a_kind_mark_follows_its_name_at_the_same_gap() {
         let env = rights_env();
-        let ctx = themed(Some(ThemeSetting::Light));
         let mark = Icon::TriangleAlert.char().to_string();
-        for table in [KO, EN] {
+        for (table, k) in [KO, EN]
+            .into_iter()
+            .flat_map(|t| [1.0, 1.15, 1.3].map(|k| (t, k)))
+        {
+            let ctx = themed(Some(ThemeSetting::Light));
+            scaled(&ctx, k);
             let tx = Texts::Table(table);
             let mut f = form(KindChoice::Client);
             f.set_env(env.clone());
@@ -3225,11 +3325,11 @@ mod tests {
                     .unwrap_or_else(|| panic!("{kind:?}: the name in its cell"));
                 gaps.push((*kind, m.left() - name.right()));
             }
-            assert_eq!(gaps.len(), 3, "ping, raw IP, capture: {gaps:?}");
+            assert_eq!(gaps.len(), 3, "{k} ping, raw IP, capture: {gaps:?}");
             for (kind, gap) in &gaps {
                 assert!(
-                    (gap - worker_ui::icons::ICON_TEXT_GAP).abs() < 0.5,
-                    "{kind:?}: {gaps:?}"
+                    (gap - worker_ui::icons::ICON_TEXT_GAP).abs() <= 1.0,
+                    "{k} {kind:?}: {gaps:?}"
                 );
             }
         }

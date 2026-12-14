@@ -174,14 +174,18 @@ pub fn tf_count(key: &str, name: &str, count: u64, more: &[(&str, &str)]) -> Str
     tf(&count_key(key, count), &args)
 }
 
+/// What a paused log says: how many entries it hides. None while the log is not paused.
+pub fn paused_text(s: &SessionModel) -> Option<String> {
+    let at = s.view.paused_at?;
+    let hidden = s.log.last_seq().map_or(0, |last| last.saturating_sub(at));
+    Some(tf_count("log.paused_new", "count", hidden, &[]))
+}
+
 /// Every part of the status line, in order.
 pub fn parts(s: &SessionModel) -> Vec<String> {
     let mut out = vec![state_text(s)];
-    // A paused log says how many entries it hides (the log bar no longer has the text).
-    if let Some(at) = s.view.paused_at {
-        let hidden = s.log.last_seq().map_or(0, |last| last.saturating_sub(at));
-        out.push(tf_count("log.paused_new", "count", hidden, &[]));
-    }
+    // A paused log says how many entries it hides (the log shows it above its rows too).
+    out.extend(paused_text(s));
     if has_conns(&s.kind) {
         out.push(tf_count("status.conns", "count", s.conns.len() as u64, &[]));
     }

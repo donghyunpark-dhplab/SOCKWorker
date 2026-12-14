@@ -123,76 +123,84 @@ const FACT_NAMES: [&str; 5] = [
 /// description, then the facts in one read-only grid (`worker_ui::widgets::FactsGrid`, every value
 /// on one line; the data folder broken only after folder separators, ARCHITECTURE §12.12).
 pub fn show(ctx: &egui::Context, open: &mut bool) {
-    Dialog::new("sockworker_about", i18n::t("about.title"), ABOUT_W).show_plain(ctx, open, |ui| {
-        ui.label(i18n::tf(
-            "about.version",
-            &[("version", env!("CARGO_PKG_VERSION"))],
-        ));
-        ui.add_space(4.0);
-        ui.label(i18n::t("about.description"));
-        // The company logo for the theme, under the description and above the facts (as
-        // RouteWorker). Clear space: at least a quarter of the mark's height (BRAND).
-        ui.add_space(8.0);
-        let logo = company_logo(ui.ctx(), ui.ctx().theme() == egui::Theme::Dark);
-        let [lw, lh] = logo.size();
-        ui.vertical_centered(|ui| {
-            ui.add(egui::Image::new((
-                logo.id(),
-                egui::vec2(LOGO_W, LOGO_W * lh as f32 / lw as f32),
-            )));
-        });
-        ui.add_space(8.0);
-        let names: Vec<&str> = FACT_NAMES.iter().map(|k| i18n::t(k)).collect();
-        let name_w = FactsGrid::name_width_for(ui, &names);
-        let value_w = (ABOUT_W - name_w - ui.spacing().item_spacing.x).floor();
-        let grid = FactsGrid::new(name_w, value_w);
-        grid.text_row(ui, i18n::t("about.license"), LICENSE);
-        grid.text_row(ui, i18n::t("about.copyright"), COPYRIGHT);
-        let folder = settings::data_dir().display().to_string();
-        grid.path_row(ui, i18n::t("about.data_folder"), &folder);
-        grid.text_row(ui, i18n::t("about.icons"), "lucide");
-        grid.row(ui, i18n::t("about.third_party"), |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(NOTICES_FILE).strong());
-                let path = notices_path();
-                let resp = ui
-                    .add_enabled(
-                        path.is_some(),
-                        egui::Button::new(i18n::t("about.open_file")),
-                    )
-                    .on_disabled_hover_text(i18n::t("about.third_party_missing"));
-                if resp.clicked()
-                    && let Some(p) = path
-                    && let Err(e) = open_file(p)
-                {
-                    diaglog::error(&format!("open {}: {e}", p.display()));
+    Dialog::new("sockworker_about", i18n::t("about.title"), ABOUT_W).show_plain(
+        ctx,
+        open,
+        i18n::t("common.close"),
+        |ui| {
+            ui.label(i18n::tf(
+                "about.version",
+                &[("version", env!("CARGO_PKG_VERSION"))],
+            ));
+            ui.add_space(4.0);
+            ui.label(i18n::t("about.description"));
+            // The company logo for the theme, under the description and above the facts (as
+            // RouteWorker). Clear space: at least a quarter of the mark's height (BRAND).
+            ui.add_space(8.0);
+            let logo = company_logo(ui.ctx(), ui.ctx().theme() == egui::Theme::Dark);
+            let [lw, lh] = logo.size();
+            ui.vertical_centered(|ui| {
+                ui.add(egui::Image::new((
+                    logo.id(),
+                    egui::vec2(LOGO_W, LOGO_W * lh as f32 / lw as f32),
+                )));
+            });
+            ui.add_space(8.0);
+            let names: Vec<&str> = FACT_NAMES.iter().map(|k| i18n::t(k)).collect();
+            let name_w = FactsGrid::name_width_for(ui, &names);
+            let value_w = (ABOUT_W - name_w - ui.spacing().item_spacing.x).floor();
+            let grid = FactsGrid::new(name_w, value_w);
+            grid.text_row(ui, i18n::t("about.license"), LICENSE);
+            grid.text_row(ui, i18n::t("about.copyright"), COPYRIGHT);
+            let folder = settings::data_dir().display().to_string();
+            grid.path_row(ui, i18n::t("about.data_folder"), &folder);
+            grid.text_row(ui, i18n::t("about.icons"), "lucide");
+            grid.row(ui, i18n::t("about.third_party"), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(NOTICES_FILE).strong());
+                    let path = notices_path();
+                    let resp = ui
+                        .add_enabled(
+                            path.is_some(),
+                            egui::Button::new(worker_ui::widgets::button_text(
+                                ui,
+                                i18n::t("about.open_file"),
+                            )),
+                        )
+                        .on_disabled_hover_text(i18n::t("about.third_party_missing"));
+                    if resp.clicked()
+                        && let Some(p) = path
+                        && let Err(e) = open_file(p)
+                    {
+                        diaglog::error(&format!("open {}: {e}", p.display()));
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            let open_label = icon_label(
+                ui,
+                Icon::FolderOpen,
+                ICON_SMALL,
+                i18n::t("about.open_data_folder"),
+            );
+            if ui.button(open_label).clicked() {
+                let dir = settings::data_dir();
+                if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| open_folder(&dir)) {
+                    diaglog::error(&format!("open data folder {}: {e}", dir.display()));
                 }
-            });
-        });
-        ui.add_space(4.0);
-        let open_label = icon_label(
-            ui,
-            Icon::FolderOpen,
-            ICON_SMALL,
-            i18n::t("about.open_data_folder"),
-        );
-        if ui.button(open_label).clicked() {
-            let dir = settings::data_dir();
-            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| open_folder(&dir)) {
-                diaglog::error(&format!("open data folder {}: {e}", dir.display()));
             }
-        }
-        ui.add_space(8.0);
-        Fold::new(i18n::t("about.lucide_notice"))
-            .id_salt("about-lucide")
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(180.0)
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(LUCIDE_LICENSE).monospace().small());
-                    });
-            });
-    });
+            ui.add_space(8.0);
+            Fold::new(i18n::t("about.lucide_notice"))
+                .id_salt("about-lucide")
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(180.0)
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(LUCIDE_LICENSE).monospace().small());
+                        });
+                });
+        },
+    );
 }
 
 #[cfg(test)]

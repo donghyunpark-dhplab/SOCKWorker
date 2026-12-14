@@ -90,16 +90,17 @@ app shows the rights it is missing in the new-session window and the status bar.
   **Ping** to `localhost` with IPv6 chosen as the address family fails to resolve. Use `::1`
   instead.
 - **Korean text**: the UI shows Korean only when Noto Sans CJK (`fonts-noto-cjk`) or NanumGothic is
-  installed. The Debian package only suggests `fonts-noto-cjk`, and the AppImage carries no fonts.
+  installed. The Debian package recommends `fonts-noto-cjk` (apt installs it by default), and the AppImage carries no fonts.
 - **Save dialog with zenity 4.x**: zenity 4 ignores `--confirm-overwrite`; the GTK file dialog asks
-  before overwriting instead.
+  before overwriting instead. zenity 4.0 can open with an empty file name field; type a name
+  before saving.
 
 ### Open issues
 
 - **AppImage save dialog**: when the AppImage uses its bundled libraries (only on systems without
   `libxkbcommon-x11`), the `LD_LIBRARY_PATH` it sets is passed on to `zenity` or `kdialog`, and the
   save dialog can fail to start. SockWorker then asks for the path in its own save window.
-- **Tab names**: tabs are at most 240 px wide; with the Linux UI font, names with long IPv4
+- **Tab names**: tabs are at most 420 px wide; with the Linux UI font, names with long IPv4
   addresses end in "…" (the tooltip shows the whole name).
 - **Not yet verified on Linux**: packet capture on a real network interface; installing the Debian
   package and the `setcap` path; saving with `kdialog`. Raw IP and capture have been tested only
@@ -123,6 +124,6 @@ app shows the rights it is missing in the new-session window and the status bar.
 - **Ping summary language**: the ping statistics row stays in the language that was active when it
   was written; changing the language does not update it.
 
-### Not in 0.1.0
+### Not in this version
 
 Multicast, sending files, automatic replies and saving sessions are not part of this version.

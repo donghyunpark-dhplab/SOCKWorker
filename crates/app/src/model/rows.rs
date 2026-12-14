@@ -83,6 +83,16 @@ impl PingStats {
     }
 }
 
+/// The row after a TLS connection's handshake (`log.tls_handshake`): version, cipher suite and the
+/// ALPN protocol when there is one, "TLSv1.3 · TLS13_AES_256_GCM_SHA384 · h2".
+pub fn tls_handshake_summary(info: &sock_core::TlsInfo) -> String {
+    let mut parts = vec![info.version.as_str(), info.cipher.as_str()];
+    if let Some(alpn) = &info.alpn {
+        parts.push(alpn);
+    }
+    tf("log.tls_handshake", &[("info", &parts.join(" · "))])
+}
+
 /// The row at the end of a ping run (ARCHITECTURE §12.6), in the app's language
 /// (`log.ping_stats_rtt`): "ping statistics: sent 5, replies 5, loss 0%, round trip
 /// min/avg/max 0.10/0.20/0.30 ms" (`log.ping_stats`, without the round trip, when nothing

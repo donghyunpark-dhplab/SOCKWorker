@@ -146,6 +146,14 @@ pub const KO: &[(&str, &str)] = &[
         "toast.hint_tls_no_close_notify",
         "많은 서버가 이렇게 닫습니다. 받은 데이터는 그대로입니다.",
     ),
+    (
+        "toast.hint_tls_handshake",
+        "TLS 버전·ALPN·암호 스위트가 상대와 맞는지, 상대가 TLS를 쓰는 포트인지 확인하세요.",
+    ),
+    (
+        "toast.hint_tls_certificate",
+        "인증서 유효 기간·이름(SNI)·신뢰 목록을 확인하세요. 시험이면 새 세션 창에서 인증서 확인을 끌 수 있습니다.",
+    ),
     // save dialog (ARCHITECTURE §12.10)
     (
         "toast.save_dialog_open",
@@ -299,6 +307,14 @@ pub const EN: &[(&str, &str)] = &[
     (
         "toast.hint_tls_no_close_notify",
         "Many servers close this way. The data received is not affected.",
+    ),
+    (
+        "toast.hint_tls_handshake",
+        "Check that the TLS version, ALPN and cipher suite match the peer's, and that the port speaks TLS.",
+    ),
+    (
+        "toast.hint_tls_certificate",
+        "Check the certificate's validity period, name (SNI) and trust list. For a test, turn off the certificate check in the new-session window.",
     ),
     // save dialog (ARCHITECTURE §12.10)
     (

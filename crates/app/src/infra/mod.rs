@@ -13,6 +13,7 @@ pub mod save_dialog;
 pub mod settings;
 pub mod theme;
 pub mod toast;
+pub mod widgets;
 
 use std::io;
 use std::path::Path;

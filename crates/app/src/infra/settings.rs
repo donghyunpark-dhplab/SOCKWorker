@@ -829,7 +829,7 @@ mod tests {
             (d.log_cap_mb, d.connect_timeout_ms, d.max_clients),
             (16, 5000, 100)
         );
-        assert_eq!((d.window_w, d.window_h), (1100.0, 720.0));
+        assert_eq!((d.window_w, d.window_h), (1100.0, 820.0));
         assert_eq!((d.client_host.as_str(), d.client_port), ("127.0.0.1", 5000));
         assert_eq!((d.server_bind.as_str(), d.server_port), ("127.0.0.1", 5000));
         assert_eq!((d.udp_bind.as_str(), d.udp_port), ("127.0.0.1", 6000));

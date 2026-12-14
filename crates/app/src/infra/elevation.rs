@@ -46,7 +46,8 @@ impl Privilege {
     }
 }
 
-/// Windows: from the token at start. Other OSes: Unknown until `from_caps`.
+/// Windows: from the token at start. Linux: from one `capabilities()` read at start, so the status
+/// bar shows the raw IP and capture rights from the first frame; Unknown when the read does not say.
 pub fn startup_privilege() -> Privilege {
     #[cfg(windows)]
     {
@@ -58,7 +59,24 @@ pub fn startup_privilege() -> Privilege {
     }
     #[cfg(not(windows))]
     {
-        Privilege::Unknown
+        from_read(Some(&sock_core::capabilities()))
+    }
+}
+
+/// A `capabilities()` read, or none when it could not be made: Unknown (no status-bar text).
+/// Start-up and the new-session window both decide through [`from_caps`], so the status bar says the
+/// same before and after the window first opens.
+#[cfg_attr(windows, allow(dead_code))]
+fn from_read(c: Option<&Capabilities>) -> Privilege {
+    c.map_or(Privilege::Unknown, from_caps)
+}
+
+/// Off Windows: CAP_NET_RAW when raw sockets open; "no raw IP/capture permission" whatever the
+/// reason they do not (no CAP_NET_RAW, an AppImage, a user namespace, ...).
+fn raw_rights(c: &Capabilities) -> Privilege {
+    match &c.raw {
+        Availability::Available | Availability::Limited(_) => Privilege::CapNetRaw,
+        Availability::Unavailable(_) => Privilege::NoCapNetRaw,
     }
 }
 
@@ -70,10 +88,8 @@ pub fn from_caps(c: &Capabilities) -> Privilege {
         } else {
             Privilege::Standard
         }
-    } else if c.raw == Availability::Available {
-        Privilege::CapNetRaw
     } else {
-        Privilege::NoCapNetRaw
+        raw_rights(c)
     }
 }
 
@@ -210,6 +226,30 @@ mod tests {
         assert!(!other_user(Some("S-1"), None));
         assert!(!other_user(Some("S-1-5"), Some("s-1-5")));
         assert!(other_user(Some("S-1-5-21-1"), Some("S-1-5-21-2")));
+    }
+
+    #[test]
+    fn the_start_up_read_shows_the_rights_from_the_first_frame() {
+        let mut c = Capabilities {
+            elevated: false,
+            ping: Availability::Available,
+            raw: Availability::Available,
+            nic_capture: Availability::Available,
+            loopback_capture: Availability::Available,
+            nic_capture_backend: None,
+        };
+        // Every reason raw sockets do not open reads as "no permission", at start as in the window.
+        assert_eq!(raw_rights(&c), Privilege::CapNetRaw);
+        for reason in [Reason::NoCapNetRaw, Reason::AppImage, Reason::Namespace] {
+            c.raw = Availability::Unavailable(reason);
+            assert_eq!(raw_rights(&c), Privilege::NoCapNetRaw);
+        }
+        assert!(Privilege::NoCapNetRaw.keys().is_some());
+        // The start-up read and the window's read decide alike.
+        assert_eq!(from_read(Some(&c)), from_caps(&c));
+        // No read: no status-bar text.
+        assert_eq!(from_read(None), Privilege::Unknown);
+        assert_eq!(Privilege::Unknown.keys(), None);
     }
 
     #[test]

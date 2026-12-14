@@ -51,8 +51,9 @@ fn theme_key(v: ThemeSetting) -> &'static str {
     }
 }
 
-/// Width of the settings window, whatever the language (it does not follow the content).
-pub const SETTINGS_W: f32 = 360.0;
+/// Width of the settings window, whatever the language (it does not follow the content): the
+/// narrowest card, `worker_ui::card::MIN_CONTENT_WIDTH` of content with the card's padding and ring.
+pub const SETTINGS_W: f32 = 422.0;
 
 /// Where the settings window and its content ended up, in screen coordinates. Only the tests
 /// read it.
@@ -88,7 +89,7 @@ fn show_in(
         return (change, layout);
     }
     let before = settings.clone();
-    let shown = settings_dialog(ctx).show_plain(ctx, open, |ui| {
+    let shown = settings_dialog(ctx).show_plain(ctx, open, t("common.close"), |ui| {
         body(ui, settings, actions);
         ui.min_rect()
     });
@@ -105,8 +106,9 @@ fn show_in(
 /// The frame of the settings window: `SETTINGS_W` wide, its content as wide as the window's frame
 /// leaves; as tall as its content; the same margin at the left and the right.
 fn settings_dialog(ctx: &egui::Context) -> Dialog<'static> {
-    let frame = egui::Frame::window(&ctx.global_style());
-    let content_w = SETTINGS_W - frame.total_margin().sum().x;
+    let frame = worker_ui::card::card_frame(ctx);
+    let content_w =
+        (SETTINGS_W - frame.total_margin().sum().x).max(worker_ui::card::MIN_CONTENT_WIDTH);
     Dialog::new("sockworker_settings", t("settings.title"), content_w)
 }
 
@@ -130,6 +132,7 @@ fn body(ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
             .width(ui.available_width())
             .selected_text(t(lang_key(settings.lang)))
             .show_ui(ui, |ui| {
+                worker_ui::widgets::menu_items(ui);
                 for v in [LangSetting::System, LangSetting::Ko, LangSetting::En] {
                     ui.selectable_value(&mut settings.lang, v, t(lang_key(v)));
                 }
@@ -140,6 +143,7 @@ fn body(ui: &mut egui::Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
             .width(ui.available_width())
             .selected_text(t(theme_key(settings.theme)))
             .show_ui(ui, |ui| {
+                worker_ui::widgets::menu_items(ui);
                 for v in [
                     ThemeSetting::System,
                     ThemeSetting::Dark,

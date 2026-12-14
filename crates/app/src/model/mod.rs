@@ -8,4 +8,4 @@ mod session;
 pub use composer::{ComposeError, ComposeTarget, Composer, SendMode};
 pub use log_view::{ConnFilter, DirFilter, LogView, ViewMode};
 pub use rows::format_ms;
-pub use session::{ConnModel, Model, NoticeLevel, SessionModel};
+pub use session::{ConnModel, ConnNumbers, Model, NoticeLevel, SessionModel};

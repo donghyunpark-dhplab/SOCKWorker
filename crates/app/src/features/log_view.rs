@@ -11,9 +11,9 @@ use std::net::SocketAddr;
 use std::ops::Range;
 
 use eframe::egui::{
-    self, Align, Align2, CentralPanel, Color32, FontId, Id, Panel, Popup, Rect, ScrollArea, Sense,
-    TextStyle, UiBuilder, collapsing_header::CollapsingState, pos2, text::LayoutJob,
-    text::TextWrapping, vec2,
+    self, Align, Align2, CentralPanel, Color32, FontId, Id, Panel, Popup, Rect, RichText,
+    ScrollArea, Sense, TextStyle, UiBuilder, collapsing_header::CollapsingState, pos2,
+    text::LayoutJob, text::TextWrapping, vec2,
 };
 use sock_core::codec::{hex_dump_lines, to_hex, to_text_escaped};
 use sock_core::export::ExportFormat;
@@ -23,7 +23,7 @@ use sock_core::{CloseReason, ConnId, Direction, SessionKind};
 use worker_ui::fold::fold_icon;
 use worker_ui::icons::{ICON_SMALL, ICON_XLARGE, icon_label, icon_text};
 use worker_ui::table::paint_selected_row;
-use worker_ui::table::{Column, ColumnHeadings, Columns};
+use worker_ui::table::{Column, ColumnHeadings, Columns, HEADER_HEIGHT, ROW_HEIGHT};
 use worker_ui::toggle_button::{ToggleButton, toggle_button};
 use worker_ui::toolbar::{BAR_SEP, bar_rows, row_width};
 use worker_ui::value::fit_value;
@@ -82,16 +82,48 @@ enum Cmd {
 
 /// Draws the log. Returns where the hex dump was drawn, open or folded to its header row (toasts
 /// keep clear of it, ARCHITECTURE §12.9).
-pub fn show(ui: &mut egui::Ui, s: &mut SessionModel, actions: &mut Vec<Action>) -> Rect {
+///
+/// `block` is true while a dialog is open: the log's tool bar, the hex dump and the rows each
+/// disable themselves in the first line of their closure (SRF-2). The caller's `Ui` stays enabled,
+/// as a disabled one would draw these panels' fills half transparent.
+pub fn show(
+    ui: &mut egui::Ui,
+    s: &mut SessionModel,
+    actions: &mut Vec<Action>,
+    block: bool,
+) -> Rect {
     let mut cmds = Vec::new();
     Panel::top("sockworker_log_bar")
         .resizable(false)
-        .show(ui, |ui| bar(ui, s, &mut cmds));
+        .show(ui, |ui| {
+            if block {
+                ui.disable();
+            }
+            bar(ui, s, &mut cmds)
+        });
     let jump_to_bottom = apply(cmds.drain(..), s, actions);
 
-    let dump = dump_panel(ui, s);
+    // A paused log says so above its rows, with how many entries it hides.
+    if let Some(text) = super::status::paused_text(s) {
+        Panel::top("sockworker_log_paused")
+            .resizable(false)
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                if block {
+                    ui.disable();
+                }
+                ui.label(RichText::new(text).weak());
+            });
+    }
 
-    CentralPanel::no_frame().show(ui, |ui| rows_ui(ui, s, jump_to_bottom, &mut cmds));
+    let dump = dump_panel(ui, s, block);
+
+    CentralPanel::no_frame().show(ui, |ui| {
+        if block {
+            ui.disable();
+        }
+        rows_ui(ui, s, jump_to_bottom, &mut cmds)
+    });
     apply(cmds.drain(..), s, actions);
     dump
 }
@@ -301,7 +333,11 @@ fn peer_string(conn: Option<ConnId>, peer: SocketAddr) -> String {
 /// The length column: the exact byte count, "–" for a ping row and a connection row
 /// (ARCHITECTURE §12.6).
 fn len_text(ping: bool, e: &LogEntry) -> String {
-    if ping || e.event.is_some() {
+    // A row with a summary and no data (a ping run's end, a TLS handshake) has no length either.
+    if ping
+        || e.event.is_some()
+        || (e.summary.is_some() && e.packet.is_none() && e.bytes.is_empty())
+    {
         LEN_NONE.to_owned()
     } else {
         e.bytes.len().to_string()
@@ -329,12 +365,12 @@ fn conn_choices(conns: &[ConnModel], current: ConnFilter) -> Vec<ConnFilter> {
     out
 }
 
-fn conn_label(choice: ConnFilter, conns: &[ConnModel]) -> String {
+fn conn_label(choice: ConnFilter, conns: &[ConnModel], num: &dyn Fn(ConnId) -> ConnId) -> String {
     match choice {
         ConnFilter::All => t("log.conn_all").to_owned(),
         ConnFilter::Conn(id) => match conns.iter().find(|c| c.id == id) {
-            Some(c) => peer_string(Some(c.id), c.peer),
-            None => tf("log.conn_closed", &[("id", &id.0.to_string())]),
+            Some(c) => peer_string(Some(num(c.id)), c.peer),
+            None => tf("log.conn_closed", &[("id", &num(id).0.to_string())]),
         },
     }
 }
@@ -568,6 +604,7 @@ fn draw_group(ui: &mut egui::Ui, s: &SessionModel, g: Group) -> Option<Cmd> {
             egui::ComboBox::from_id_salt(("sockworker_log_dir", s.id.0))
                 .selected_text(dir_label(s.view.dir))
                 .show_ui(ui, |ui| {
+                    worker_ui::widgets::menu_items(ui);
                     for d in [DirFilter::All, DirFilter::Rx, DirFilter::Tx] {
                         if ui.selectable_label(s.view.dir == d, dir_label(d)).clicked() {
                             cmd = Some(Cmd::Dir(d));
@@ -578,11 +615,15 @@ fn draw_group(ui: &mut egui::Ui, s: &SessionModel, g: Group) -> Option<Cmd> {
         Group::Conn => {
             ui.label(t("log.conn"));
             egui::ComboBox::from_id_salt(("sockworker_log_conn", s.id.0))
-                .selected_text(conn_label(s.view.conn, &s.conns))
+                .selected_text(conn_label(s.view.conn, &s.conns, &|c| s.conn_no(c)))
                 .show_ui(ui, |ui| {
+                    worker_ui::widgets::menu_items(ui);
                     for c in conn_choices(&s.conns, s.view.conn) {
                         if ui
-                            .selectable_label(s.view.conn == c, conn_label(c, &s.conns))
+                            .selectable_label(
+                                s.view.conn == c,
+                                conn_label(c, &s.conns, &|c| s.conn_no(c)),
+                            )
                             .clicked()
                         {
                             cmd = Some(Cmd::Conn(c));
@@ -593,11 +634,14 @@ fn draw_group(ui: &mut egui::Ui, s: &SessionModel, g: Group) -> Option<Cmd> {
         Group::Pause => {
             let job = icon_label(ui, Icon::Pause, ICON_SMALL, t("log.pause"));
             // Disabled buttons tell why (ARCHITECTURE §12.5).
-            if ui
-                .add_enabled(s.log.last_seq().is_some(), egui::Button::new(job))
-                .on_hover_text(t("log.pause_tip"))
-                .on_disabled_hover_text(t("log.nothing_logged"))
-                .clicked()
+            if crate::infra::widgets::add_enabled(
+                ui,
+                s.log.last_seq().is_some(),
+                egui::Button::new(job),
+            )
+            .on_hover_text(t("log.pause_tip"))
+            .on_disabled_hover_text(t("log.nothing_logged"))
+            .clicked()
             {
                 cmd = Some(Cmd::Pause);
             }
@@ -630,8 +674,7 @@ fn draw_group(ui: &mut egui::Ui, s: &SessionModel, g: Group) -> Option<Cmd> {
         }
         Group::Clear => {
             let job = icon_label(ui, Icon::Trash2, ICON_SMALL, t("log.clear"));
-            if ui
-                .add_enabled(has_log, egui::Button::new(job))
+            if crate::infra::widgets::add_enabled(ui, has_log, egui::Button::new(job))
                 .on_hover_text(t("log.clear_tip"))
                 .on_disabled_hover_text(t("log.nothing_logged"))
                 .clicked()
@@ -643,11 +686,11 @@ fn draw_group(ui: &mut egui::Ui, s: &SessionModel, g: Group) -> Option<Cmd> {
             // A plain button with a popup instead of `menu_button` in a disabled scope: the scope
             // got only the rest of the row and folded the text, and gave no tooltip.
             let job = icon_label(ui, Icon::FileOutput, ICON_SMALL, t("log.save"));
-            let resp = ui
-                .add_enabled(has_log, egui::Button::new(job))
+            let resp = crate::infra::widgets::add_enabled(ui, has_log, egui::Button::new(job))
                 .on_hover_text(t("log.save_tip"))
                 .on_disabled_hover_text(t("log.nothing_logged"));
             Popup::menu(&resp).show(|ui| {
+                worker_ui::widgets::menu_items(ui);
                 for (format, key) in [
                     (ExportFormat::Text, "log.save_text"),
                     (ExportFormat::Hex, "log.save_hex"),
@@ -762,14 +805,13 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
         ],
     );
     let heading_w = heads.widths();
-    let (_, head_rect) =
-        ui.allocate_space(vec2(ui.available_width(), heads.height() + 2.0 * PAD_Y));
-    let heading_row = Rect::from_min_max(
-        pos2(head_rect.left(), head_rect.top() + PAD_Y),
-        head_rect.max,
-    );
+    let (_, head_rect) = ui.allocate_space(vec2(ui.available_width(), HEADER_HEIGHT));
+    // The headings in the middle of the heading row's height (HEADER_HEIGHT, LOG-6). No line under
+    // them: the headings and the rows are one area.
+    let heading_text =
+        Rect::from_center_size(head_rect.center(), vec2(head_rect.width(), heads.height()));
     let paint_headings = |ui: &egui::Ui, cols: &Columns| {
-        heads.paint(ui, heading_row, cols);
+        heads.paint(ui, heading_text, cols);
     };
 
     let mode = s.view.mode;
@@ -777,6 +819,7 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
     let sid = s.id;
     let selected = selected_entry(s).map(|e| e.seq);
     let summary_seqs = s.view.summary_seqs.clone();
+    let conn_nums = s.conn_numbers();
     let log_is_empty = s.log.is_empty();
     let ping = matches!(s.kind, SessionKind::Ping(_));
     let kind = &s.kind;
@@ -790,7 +833,10 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
     }
 
     let lines = lines_per_row(mode);
-    let row_h = lines as f32 * line_h + 2.0 * PAD_Y;
+    // A table row is `ROW_HEIGHT` high at least (LOG-6); the lines sit in the middle of it.
+    let row_h = (lines as f32 * line_h + 2.0 * PAD_Y).max(ROW_HEIGHT);
+    let pad_y = ((row_h - lines as f32 * line_h) / 2.0).floor();
+    let drop = mono_drop(ui);
     let total = rows.len();
     let mut area = ScrollArea::vertical()
         .id_salt(("sockworker_log_rows", sid.0))
@@ -814,8 +860,9 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                 let peers: Vec<String> = range
                     .clone()
                     .map(|i| {
-                        log.get(rows[i])
-                            .map_or_else(String::new, |e| peer_string(e.conn, e.peer))
+                        log.get(rows[i]).map_or_else(String::new, |e| {
+                            peer_string(e.conn.map(|c| conn_nums.no(c)), e.peer)
+                        })
                     })
                     .collect();
                 widest = peers
@@ -844,11 +891,14 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                         p.rect_filled(rect, 0.0, visuals.faint_bg_color);
                     }
 
-                    let text_color = visuals.text_color();
+                    // Data in the strong colour (COL-3).
+                    let text_color = visuals.strong_text_color();
                     let x0 = rect.left();
-                    let y = rect.top() + PAD_Y;
+                    let y = rect.top() + pad_y;
+                    // The monospace text of a line, put where the body text of the row would be.
+                    let ty = y + drop;
                     p.text(
-                        pos2(x0 + cols.left(COL_TIME), y),
+                        pos2(x0 + cols.left(COL_TIME), ty),
                         Align2::LEFT_TOP,
                         format_time(e.at),
                         mono.clone(),
@@ -871,7 +921,7 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                             visuals.weak_text_color()
                         };
                         p.text(
-                            pos2(x0 + cols.left(COL_DIR), y),
+                            pos2(x0 + cols.left(COL_DIR), ty),
                             Align2::LEFT_TOP,
                             if summary { LEN_NONE } else { entry_dir(e) },
                             mono.clone(),
@@ -895,12 +945,12 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                             .on_hover_text(peer.as_str());
                     }
                     p.with_clip_rect(peer_rect).galley(
-                        pos2(x0 + cols.left(COL_PEER), y),
+                        pos2(x0 + cols.left(COL_PEER), ty),
                         peer_galley,
                         text_color,
                     );
                     p.text(
-                        pos2(x0 + cols.right(COL_LEN), y),
+                        pos2(x0 + cols.right(COL_LEN), ty),
                         Align2::RIGHT_TOP,
                         len_text(ping, e),
                         mono.clone(),
@@ -924,7 +974,7 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                                 content_w,
                             ));
                             p.galley(
-                                pos2(x0 + cols.left(COL_CONTENT), y + k as f32 * line_h),
+                                pos2(x0 + cols.left(COL_CONTENT), ty + k as f32 * line_h),
                                 galley,
                                 text_color,
                             );
@@ -935,6 +985,7 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
                         cmds.push(Cmd::Select(seq));
                     }
                     resp.context_menu(|ui| {
+                        worker_ui::widgets::menu_items(ui);
                         let job = icon_label(ui, Icon::Copy, ICON_SMALL, t("log.copy_text"));
                         if ui.button(job).clicked() {
                             cmds.push(Cmd::CopyText(seq));
@@ -969,6 +1020,24 @@ fn rows_ui(ui: &mut egui::Ui, s: &mut SessionModel, jump_to_bottom: bool, cmds: 
     }
 }
 
+/// The monospace digits sit at another height in their line box than the body text's (Consolas
+/// about 3 px higher, a Linux font lower), so a log row would look off beside the headings and the
+/// other panels (LOG-6). The difference of the two fonts' digit centres from their line box
+/// centres, in whole pixels, tells how far to move the monospace text (as RouteWorker's table).
+fn mono_drop(ui: &egui::Ui) -> f32 {
+    let ink_offset = |font: FontId| -> f32 {
+        ui.fonts_mut(|f| {
+            let galley = f.layout_no_wrap("0123456789".to_owned(), font, Color32::WHITE);
+            let rect = galley.rect;
+            let shape = egui::epaint::TextShape::new(egui::Pos2::ZERO, galley, Color32::WHITE);
+            shape.visual_bounding_rect().center().y - rect.center().y
+        })
+    };
+    let plain = ink_offset(TextStyle::Body.resolve(ui.style()));
+    let mono = ink_offset(TextStyle::Monospace.resolve(ui.style()));
+    (plain - mono).round().clamp(-6.0, 6.0)
+}
+
 fn empty_hint(ui: &mut egui::Ui, log_is_empty: bool) {
     let weak = ui.visuals().weak_text_color();
     ui.vertical_centered(|ui| {
@@ -992,7 +1061,7 @@ fn empty_hint(ui: &mut egui::Ui, log_is_empty: bool) {
 /// The dump panel, open or folded to its header. Returns where it was drawn (only its header row
 /// while folded). The header and the body are one area: no line between them, only the panel's
 /// edge above (ARCHITECTURE §12.5).
-fn dump_panel(ui: &mut egui::Ui, s: &SessionModel) -> Rect {
+fn dump_panel(ui: &mut egui::Ui, s: &SessionModel, block: bool) -> Rect {
     let state_id = Id::unique(("sockworker_log_dump", s.id.0));
     let mut state = CollapsingState::load_with_default_open(ui.ctx(), state_id, true);
     let entry = selected_entry(s);
@@ -1004,7 +1073,10 @@ fn dump_panel(ui: &mut egui::Ui, s: &SessionModel) -> Rect {
             .default_size(DUMP_DEFAULT_H)
             .min_size(DUMP_MIN_H)
             .show(ui, |ui| {
-                dump_header(ui, &mut state, &s.kind, entry, summary);
+                if block {
+                    ui.disable();
+                }
+                dump_header(ui, &mut state, s, entry, summary);
                 ui.add_space(DUMP_HEADER_GAP);
                 dump_body(ui, s, entry);
             })
@@ -1014,7 +1086,10 @@ fn dump_panel(ui: &mut egui::Ui, s: &SessionModel) -> Rect {
         Panel::bottom("sockworker_log_dump_closed")
             .resizable(false)
             .show(ui, |ui| {
-                dump_header(ui, &mut state, &s.kind, entry, summary)
+                if block {
+                    ui.disable();
+                }
+                dump_header(ui, &mut state, s, entry, summary)
             })
             .response
             .rect
@@ -1026,10 +1101,11 @@ fn dump_panel(ui: &mut egui::Ui, s: &SessionModel) -> Rect {
 fn dump_header(
     ui: &mut egui::Ui,
     state: &mut CollapsingState,
-    kind: &SessionKind,
+    s: &SessionModel,
     entry: Option<&LogEntry>,
     summary: bool,
 ) {
+    let kind = &s.kind;
     ui.horizontal(|ui| {
         // The chevron and the title fold and unfold the dump (`worker_ui::fold::fold_icon`: a
         // lucide chevron in the title's colour, not egui's triangle).
@@ -1062,7 +1138,7 @@ fn dump_header(
         if let Some(e) = entry {
             let n = e.bytes.len();
             let len = n.to_string();
-            let peer = peer_string(e.conn, e.peer);
+            let peer = peer_string(e.conn.map(|c| s.conn_no(c)), e.peer);
             let time = format_time(e.at);
             // A ping row has no data, so no length; a connection row has neither a length nor a
             // direction (ARCHITECTURE §12.6).
@@ -1254,7 +1330,7 @@ mod tests {
         actions: &mut Vec<Action>,
     ) -> egui::FullOutput {
         let mut out = ctx.run_ui(input, |ui| {
-            show(ui, s, actions);
+            show(ui, s, actions, false);
         });
         out.textures_delta.clear();
         out
@@ -1426,12 +1502,14 @@ mod tests {
     fn conn_labels() {
         let conns = [conn_model(4, 50312)];
         assert_eq!(
-            conn_label(ConnFilter::Conn(ConnId(4)), &conns),
+            conn_label(ConnFilter::Conn(ConnId(4)), &conns, &|c| c),
             "#4 127.0.0.1:50312"
         );
-        let closed = conn_label(ConnFilter::Conn(ConnId(3)), &conns);
+        let closed = conn_label(ConnFilter::Conn(ConnId(3)), &conns, &|c| c);
         assert!(closed.starts_with("#3 "), "{closed}");
-        assert!(both("log.conn_all").contains(&conn_label(ConnFilter::All, &conns).as_str()));
+        assert!(
+            both("log.conn_all").contains(&conn_label(ConnFilter::All, &conns, &|c| c).as_str())
+        );
     }
 
     #[test]
@@ -1571,7 +1649,7 @@ mod tests {
         let s = m.session_mut(id).unwrap();
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         assert!(a.is_empty(), "{a:?}");
         assert!(has_key_text(&out, "log.empty"));
@@ -1588,7 +1666,7 @@ mod tests {
         s.view.refilter(&s.log);
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         assert!(a.is_empty());
         assert!(has_key_text(&out, "log.empty_filtered"));
@@ -1606,7 +1684,7 @@ mod tests {
         let s = m.session_mut(id).unwrap();
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         assert!(a.is_empty());
         let e = s.log.get(1).unwrap();
@@ -1628,7 +1706,7 @@ mod tests {
         let s = m.session_mut(id).unwrap();
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         assert!(has_text(&out, "127.0.0.1:50311"));
         assert!(!has_text(&out, "#"), "no connection number for UDP");
@@ -1657,7 +1735,7 @@ mod tests {
 
         // First frame also builds the font atlas; time the frames after it.
         let _ = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         let mut times = Vec::new();
         let mut out = None;
@@ -1704,7 +1782,7 @@ mod tests {
         );
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         assert!(a.is_empty());
         assert!(has_key_text(&out, "log.dump_none"));
@@ -1721,7 +1799,7 @@ mod tests {
         s.view.selected = Some(1);
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         for line in hex_dump_lines(&bytes) {
             assert!(has_text(&out, &line), "{line}");
@@ -1742,7 +1820,7 @@ mod tests {
         s.view.mode = ViewMode::Both;
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         assert!(a.is_empty());
         let t = texts(&out);
@@ -1778,7 +1856,7 @@ mod tests {
         let s = m.session_mut(id).unwrap();
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         assert!(a.is_empty());
         assert!(has_text(&out, "before"));
@@ -1951,13 +2029,13 @@ mod tests {
         let s = m.session_mut(id).unwrap();
         let mut a = Vec::new();
         let out = run_frame(&ctx, |ui| {
-            show(ui, s, &mut a);
+            show(ui, s, &mut a, false);
         });
         let filled =
             |key: &str, name: &str| both(key).map(|v| v.replace(&format!("{{{name}}}"), "1"));
         let paused = filled("log.paused_new_one", "count");
-        // The count is in the status line, not in the log bar.
-        assert!(!paused.iter().any(|p| has_text(&out, p)), "{paused:?}");
+        // The count is above the log's rows, and in the status line.
+        assert!(paused.iter().any(|p| has_text(&out, p)), "{paused:?}");
         let status = crate::features::status::parts(s).join(" · ");
         assert!(
             paused.iter().any(|p| status.contains(p.as_str())),
@@ -2159,10 +2237,10 @@ mod tests {
         };
         let mut log_rect = Rect::NOTHING;
         let mut out = ctx.run_ui(input, |ui| {
-            crate::features::panel::show(ui, s, actions);
+            crate::features::panel::show(ui, s, actions, false);
             CentralPanel::default().show(ui, |ui| {
                 log_rect = ui.max_rect();
-                show(ui, s, actions);
+                show(ui, s, actions, false);
             });
         });
         out.textures_delta.clear();
@@ -2175,6 +2253,11 @@ mod tests {
         let heading_top = rect_of_key(out, "log.col_time")
             .expect("headings drawn")
             .top();
+        let paused_prefixes: Vec<String> = both("log.paused_new")
+            .into_iter()
+            .chain(both("log.paused_new_one"))
+            .map(|v| v.split("{count}").next().unwrap_or_default().to_owned())
+            .collect();
         let update = out
             .platform_output
             .accesskit_update
@@ -2191,6 +2274,11 @@ mod tests {
                         | egui::Role::ComboBox
                         | egui::Role::Label
                 )
+            })
+            // The paused line above the rows is not part of the bar.
+            .filter(|(_, n)| {
+                let text = n.value().or_else(|| n.label()).unwrap_or_default();
+                !paused_prefixes.iter().any(|p| text.starts_with(p.as_str()))
             })
             .filter_map(|(_, n)| {
                 let b = n.bounds()?;
@@ -2638,7 +2726,7 @@ mod tests {
                 .any(|(f, r)| *f == visuals.selection.bg_fill && r.width() > 1000.0),
             "no row in the accent fill"
         );
-        // Its text keeps its color: the content in the text color, TX in its blue.
+        // Its text keeps its color: the content in the strong (data) color, TX in its blue.
         let colors: Vec<Color32> = out
             .shapes
             .iter()
@@ -2647,7 +2735,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(colors, [visuals.text_color()]);
+        assert_eq!(colors, [visuals.strong_text_color()]);
     }
 
     /// The headings in the secondary size (11) and the label color; the length heading ends where
@@ -2716,7 +2804,7 @@ mod tests {
         let mut dump = None;
         let mut last = None;
         for _ in 0..3 {
-            let mut out = ctx.run_ui(screen(), |ui| dump = Some(show(ui, s, &mut a)));
+            let mut out = ctx.run_ui(screen(), |ui| dump = Some(show(ui, s, &mut a, false)));
             out.textures_delta.clear();
             last = Some(out);
         }
@@ -3119,7 +3207,7 @@ mod tests {
                         .collect();
                     assert!(!colors.is_empty(), "{mode:?}: {sentence}");
                     assert!(
-                        colors.iter().all(|c| *c == light.text_color()),
+                        colors.iter().all(|c| *c == light.strong_text_color()),
                         "{sentence}"
                     );
                 }

@@ -63,7 +63,7 @@ not end the session, shown as a toast).
 ### 2.1 Crates and folders
 
 ```
-Cargo.toml              workspace: resolver 3, edition 2024, rust-version 1.95, version 0.2.0
+Cargo.toml              workspace: resolver 3, edition 2024, rust-version 1.95, version 0.3.0
 .cargo/config.toml      Windows MSVC: C runtime linked into the exe (§17.1)
 crates/sock-core/       library: contract, engine, pure helpers; no UI
   src/types.rs limits.rs engine.rs          contract (§3), limits (§4), Engine (§5)
@@ -1102,7 +1102,7 @@ changes. Nothing is code-signed.
 `installer/build-linux.sh` builds `SockWorker-<version>-linux-x64.deb` (cargo-deb) and `.AppImage`
 in `dist/`, linked against glibc 2.35 with cargo-zigbuild whatever the build machine has;
 downloads are pinned by SHA-256. The deb depends on the window-system and GL libraries winit and
-glutin load at run time and on `fonts-dejavu-core`, suggests `fonts-noto-cjk`, and installs the
+glutin load at run time and on `fonts-dejavu-core`, recommends `fonts-noto-cjk`, and installs the
 executable, desktop entry, AppStream metainfo, icons and licences. The AppImage's
 `packaging/linux/AppRun` adds the bundled libxkbcommon, libxkbcommon-x11 and libxcb-xkb to the
 library path only when the system lacks libxkbcommon-x11. The AppImage file starts with the

@@ -2,7 +2,10 @@
 
 /// First-run window size (logical pixels).
 pub const WINDOW_DEFAULT_W: f32 = 1100.0;
-pub const WINDOW_DEFAULT_H: f32 = 720.0;
+pub const WINDOW_DEFAULT_H: f32 = 820.0;
+/// What the title bar, the window frame and the task bar take of a monitor (logical pixels): the
+/// first-run window is cut to the monitor height minus this.
+pub const WINDOW_SCREEN_MARGIN: f32 = 120.0;
 pub const WINDOW_MIN_W: f32 = 720.0;
 pub const WINDOW_MIN_H: f32 = 480.0;
 

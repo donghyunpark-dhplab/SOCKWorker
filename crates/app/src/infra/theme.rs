@@ -14,6 +14,11 @@ use super::settings::ThemeSetting;
 // Colors (ARCHITECTURE §12.12)
 // ---------------------------------------------------------------------------------------------
 
+/// Fill of the primary button (blue 700), light.
+pub const ACCENT_SOLID_LIGHT: Color32 = Color32::from_rgb(0x1D, 0x4E, 0xD8);
+/// Fill of the primary button, dark: a lighter blue.
+pub const ACCENT_SOLID_DARK: Color32 = Color32::from_rgb(0x2F, 0x6B, 0xEB);
+
 /// Accent fill (chosen tab, chosen segment, toggle on, primary button, `selection.bg_fill`), light.
 pub const ACCENT_FILL_LIGHT: Color32 = Color32::from_rgb(0xDB, 0xEA, 0xFE);
 /// Accent text and border on [`ACCENT_FILL_LIGHT`], and the focused input border, light.
@@ -36,6 +41,7 @@ pub const LOG_SELECTED_DARK: Color32 = Color32::from_rgb(0x17, 0x25, 0x54);
 /// SockWorker's accent, for `worker_ui::theme::apply`. Its faint tint (`soft`: the selected log
 /// row, an information band) is the selected-log-row blue.
 pub const SOCK_ACCENT: Accent = Accent {
+    solid: ThemeColor::new(ACCENT_SOLID_LIGHT, ACCENT_SOLID_DARK),
     fill: ThemeColor::new(ACCENT_FILL_LIGHT, ACCENT_FILL_DARK),
     text: ThemeColor::new(ACCENT_TEXT_LIGHT, ACCENT_TEXT_DARK),
     hover: ThemeColor::new(ACCENT_HOVER_LIGHT, ACCENT_HOVER_DARK),
@@ -132,7 +138,7 @@ mod tests {
             light.widgets.inactive.bg_stroke,
             Stroke::new(1.0, INPUT_BORDER_LIGHT)
         );
-        assert_eq!(light.selection.stroke.width, 1.0);
+        assert_eq!(light.selection.stroke.width, 2.0);
     }
 
     /// How far SockWorker's accent is in hue from the state green: the smaller of the light and

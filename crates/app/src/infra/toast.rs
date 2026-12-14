@@ -26,6 +26,8 @@ pub fn hint_key(code: ErrorCode) -> Option<&'static str> {
         ErrorCode::PermissionDenied => Some("toast.hint_permission_denied"),
         ErrorCode::NeedsElevation => Some("toast.hint_needs_elevation"),
         ErrorCode::TlsNoCloseNotify => Some("toast.hint_tls_no_close_notify"),
+        ErrorCode::TlsHandshake => Some("toast.hint_tls_handshake"),
+        ErrorCode::TlsCertificate => Some("toast.hint_tls_certificate"),
         _ => None,
     }
 }
@@ -47,6 +49,8 @@ mod tests {
             PermissionDenied,
             NeedsElevation,
             TlsNoCloseNotify,
+            TlsHandshake,
+            TlsCertificate,
         ];
         for code in with {
             let key = hint_key(code).unwrap();
@@ -54,13 +58,7 @@ mod tests {
                 assert!(table.iter().any(|(k, _)| *k == key), "{key}");
             }
         }
-        for code in [
-            ResolveFailed,
-            Io,
-            TlsHandshake,
-            ConnectionReset,
-            Unsupported,
-        ] {
+        for code in [ResolveFailed, Io, ConnectionReset, Unsupported] {
             assert_eq!(hint_key(code), None, "{code:?}");
         }
     }

@@ -64,6 +64,7 @@ pub const KO: &[(&str, &str)] = &[
     ("session.conns_title_one", "연결 {count}개"),
     ("session.conns_none", "아직 연결이 없습니다."),
     ("session.conns_closed", "세션이 닫혀 있습니다."),
+    ("session.conns_failed", "연결하지 못했습니다."),
     ("session.disconnect", "연결 끊기"),
     ("session.conn_local", "로컬 주소 {local}"),
     (
@@ -186,7 +187,7 @@ pub const KO: &[(&str, &str)] = &[
     ("send.target", "대상"),
     ("send.target_all", "모든 연결"),
     ("send.remote", "목적지 주소"),
-    ("send.reply", "받은 상대로"),
+    ("send.reply", "마지막 상대"),
     (
         "send.reply_tip",
         "마지막으로 받은 상대({peer})를 목적지 주소로 넣습니다.",
@@ -330,10 +331,10 @@ pub const KO: &[(&str, &str)] = &[
         "status.priv_cap_tip",
         "Raw IP와 캡처를 쓸 수 있습니다 (CAP_NET_RAW).",
     ),
-    ("status.priv_no_cap", "CAP_NET_RAW 없음"),
+    ("status.priv_no_cap", "Raw IP·캡처 권한 없음"),
     (
         "status.priv_no_cap_tip",
-        "Raw IP와 캡처에는 CAP_NET_RAW가 필요합니다. 새 세션 창에 setcap 명령이 있습니다.",
+        "Raw IP와 캡처에는 CAP_NET_RAW 권한이 필요합니다. TCP·UDP·TLS는 이 권한 없이 쓸 수 있습니다. 새 세션 창에 setcap 명령이 있습니다.",
     ),
     // Extended kinds: new-session window
     ("session.err_raw_family", "고른 계열의 주소가 아닙니다."),
@@ -354,6 +355,7 @@ pub const KO: &[(&str, &str)] = &[
     ("session.tls_12", "1.2 전용"),
     ("session.tls_13", "1.3 전용"),
     ("session.tls_alpn", "ALPN"),
+    ("session.tls_alpn_offered", "보낸 ALPN"),
     ("session.tls_alpn_not_offered", "보내지 않음"),
     ("session.tls_alpn_not_selected", "서버가 고르지 않음"),
     ("session.tls_alpn_hint", "쉼표로 구분 (예: h2, http/1.1)"),
@@ -376,7 +378,7 @@ pub const KO: &[(&str, &str)] = &[
     ),
     (
         "session.tls_not_verified",
-        "상대 인증서를 확인하지 않았습니다.",
+        "상대 인증서를 확인하지 않았습니다. 새 세션 창의 \"인증서 확인\"에서 켤 수 있습니다.",
     ),
     ("session.tls_version", "버전"),
     ("session.tls_cipher", "암호 스위트"),
@@ -390,6 +392,10 @@ pub const KO: &[(&str, &str)] = &[
     ("session.cert_valid", "유효 기간 (UTC)"),
     ("session.cert_sans", "대체 이름"),
     ("session.cert_copy", "SHA-256 복사"),
+    (
+        "session.cert_copy_tip",
+        "대문자 16진, 콜론으로 구분 (예: AB:CD:EF…)",
+    ),
     ("session.family", "주소 계열"),
     ("session.family_auto", "자동"),
     ("session.family_v4", "IPv4"),
@@ -552,6 +558,7 @@ pub const EN: &[(&str, &str)] = &[
     ("session.conns_title_one", "{count} connection"),
     ("session.conns_none", "No connection yet."),
     ("session.conns_closed", "The session is closed."),
+    ("session.conns_failed", "Could not connect."),
     ("session.disconnect", "Disconnect"),
     ("session.conn_local", "Local address {local}"),
     (
@@ -827,10 +834,10 @@ pub const EN: &[(&str, &str)] = &[
         "status.priv_cap_tip",
         "Raw IP and capture can be used (CAP_NET_RAW).",
     ),
-    ("status.priv_no_cap", "No CAP_NET_RAW"),
+    ("status.priv_no_cap", "No raw IP/capture permission"),
     (
         "status.priv_no_cap_tip",
-        "Raw IP and capture need CAP_NET_RAW. The new-session window shows the setcap command.",
+        "Raw IP and capture need the CAP_NET_RAW capability. TCP, UDP and TLS work without it. The new-session window shows the setcap command.",
     ),
     // Extended kinds: new-session window
     (
@@ -854,6 +861,7 @@ pub const EN: &[(&str, &str)] = &[
     ("session.tls_12", "1.2 only"),
     ("session.tls_13", "1.3 only"),
     ("session.tls_alpn", "ALPN"),
+    ("session.tls_alpn_offered", "ALPN offered"),
     ("session.tls_alpn_not_offered", "Not offered"),
     (
         "session.tls_alpn_not_selected",
@@ -882,7 +890,7 @@ pub const EN: &[(&str, &str)] = &[
     ),
     (
         "session.tls_not_verified",
-        "The peer's certificate was not checked.",
+        "The peer's certificate was not checked. Turn it on under \"Certificate check\" in the new-session window.",
     ),
     ("session.tls_version", "Version"),
     ("session.tls_cipher", "Cipher suite"),
@@ -896,6 +904,10 @@ pub const EN: &[(&str, &str)] = &[
     ("session.cert_valid", "Valid (UTC)"),
     ("session.cert_sans", "Alternative names"),
     ("session.cert_copy", "Copy SHA-256"),
+    (
+        "session.cert_copy_tip",
+        "Upper-case hex, colon-separated (e.g. AB:CD:EF…)",
+    ),
     ("session.family", "Address family"),
     ("session.family_auto", "Automatic"),
     ("session.family_v4", "IPv4"),

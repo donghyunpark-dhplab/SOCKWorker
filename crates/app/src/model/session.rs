@@ -14,7 +14,7 @@ use sock_core::{
 
 use super::rows::{
     CaptureCounts, PacketSummarizer, PingStats, packet_meta, packet_row, ping_peer,
-    ping_stats_summary, ping_summary, raw_rx_summary,
+    ping_stats_summary, ping_summary, raw_rx_summary, tls_handshake_summary,
 };
 use super::{ComposeError, ComposeTarget, Composer, LogView, SendMode, ViewMode};
 
@@ -72,6 +72,25 @@ pub struct SessionModel {
     /// A capture on an interface: its name (`InterfaceInfo::name`) as the new-session window
     /// listed it, for the tab. The session kind keeps only the id, a GUID on Windows.
     pub iface_name: Option<String>,
+    /// The engine's connection ids in the order they opened in this tab: the number shown is the
+    /// place in this list plus one, so each tab counts its connections from #1 and a number is
+    /// never used twice (the engine's ids count over every session).
+    conn_nums: ConnNumbers,
+}
+
+/// The engine's connection ids of a tab in the order they opened (see `SessionModel::conn_no`).
+#[derive(Clone, Debug, Default)]
+pub struct ConnNumbers(Vec<ConnId>);
+
+impl ConnNumbers {
+    /// The number shown for `conn`: its place in the list plus one; an id the tab never saw keeps
+    /// the engine's number.
+    pub fn no(&self, conn: ConnId) -> ConnId {
+        match self.0.iter().position(|c| *c == conn) {
+            Some(i) => ConnId(i as u64 + 1),
+            None => conn,
+        }
+    }
 }
 
 pub struct ConnModel {
@@ -85,6 +104,24 @@ pub struct ConnModel {
 }
 
 impl SessionModel {
+    /// Gives the connection its number in this tab when it opens.
+    fn number_conn(&mut self, conn: ConnId) {
+        if !self.conn_nums.0.contains(&conn) {
+            self.conn_nums.0.push(conn);
+        }
+    }
+
+    /// The number shown for a connection of this tab: #1 for the first to open. An id this tab
+    /// never saw keeps the engine's number.
+    pub fn conn_no(&self, conn: ConnId) -> ConnId {
+        self.conn_nums.no(conn)
+    }
+
+    /// A copy of the numbering, for code that holds the session mutably meanwhile.
+    pub fn conn_numbers(&self) -> ConnNumbers {
+        self.conn_nums.clone()
+    }
+
     fn new(id: SessionId, kind: SessionKind, log_cap_bytes: usize) -> Self {
         let mut view = LogView::new();
         // An IP header reads as nothing but escapes in text (ARCHITECTURE §12.5).
@@ -107,6 +144,7 @@ impl SessionModel {
             ping_run: PingStats::default(),
             capture: None,
             iface_name: None,
+            conn_nums: ConnNumbers::default(),
         }
     }
 
@@ -193,6 +231,22 @@ impl SessionModel {
             return;
         }
         let seq = self.log.push_event(at, conn, peer, event);
+        self.view.on_push(&self.log, seq);
+    }
+
+    /// One log row with the result of a TLS handshake: an existing kind of row (a summary row, as
+    /// the end of a ping run is), with the connection, no data and no direction.
+    fn add_tls_row(&mut self, conn: ConnId, peer: SocketAddr, summary: String) {
+        let seq = self.log.push_entry(
+            SystemTime::now(),
+            Some(conn),
+            peer,
+            Direction::Rx,
+            Vec::new(),
+            Some(summary),
+            None,
+        );
+        self.view.summary_seqs.push(seq);
         self.view.on_push(&self.log, seq);
     }
 
@@ -312,6 +366,7 @@ impl Model {
                 at,
             } => {
                 if let Some(s) = self.session_mut(session) {
+                    s.number_conn(conn);
                     s.conns.push(ConnModel {
                         id: conn,
                         peer,
@@ -394,7 +449,9 @@ impl Model {
                 if let Some(s) = self.session_mut(session)
                     && let Some(c) = s.conns.iter_mut().find(|c| c.id == conn)
                 {
+                    let (peer, row) = (c.peer, tls_handshake_summary(&info));
                     c.tls = Some(info);
+                    s.add_tls_row(conn, peer, row);
                 }
             }
             Event::Ping(results) => {
@@ -915,6 +972,21 @@ mod tests {
     }
 
     // ---- apply: ConnOpened, ConnClosed ----
+
+    /// Each tab numbers its connections from #1 in the order they open, and a number stays with
+    /// its connection after it closes (the engine's ids count over every session).
+    #[test]
+    fn the_tab_numbers_its_connections_from_one() {
+        let (mut m, id) = open_model(server_kind());
+        m.apply(conn_opened(id, 7, 40001));
+        m.apply(conn_opened(id, 9, 40002));
+        m.apply(conn_closed(id, 7, CloseReason::ByPeer));
+        m.apply(conn_opened(id, 11, 40003));
+        let sess = s(&m, id);
+        let no = |c: u64| sess.conn_no(ConnId(c)).0;
+        assert_eq!((no(7), no(9), no(11)), (1, 2, 3));
+        assert_eq!(no(50), 50, "an id the tab never saw keeps its number");
+    }
 
     #[test]
     fn apply_conn_opened_adds_conn_in_order() {
@@ -1985,6 +2057,20 @@ mod tests {
         });
         let c = &s(&m, id).conns[0];
         assert_eq!(c.tls.as_ref().map(|i| i.version.as_str()), Some("TLSv1.3"));
+        // One row says what the handshake gave: a summary row of that connection, no data, no
+        // direction; an unknown connection adds none.
+        let sess = s(&m, id);
+        let rows: Vec<_> = sess.log.iter().filter(|e| e.event.is_none()).collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].conn, Some(ConnId(1)));
+        assert!(rows[0].bytes.is_empty());
+        assert!(
+            rows[0]
+                .summary
+                .as_deref()
+                .is_some_and(|t| t.contains("TLSv1.3"))
+        );
+        assert_eq!(sess.view.summary_seqs, [rows[0].seq]);
     }
 
     #[test]

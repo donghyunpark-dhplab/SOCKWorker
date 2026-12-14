@@ -20,7 +20,10 @@ use sock_core::pcap::PcapWriter;
 use sock_core::{Command, Engine, Event, EventSink, LinkType, SessionId, SessionKind};
 use worker_ui::toast::{ToastLevel, Toasts};
 
-use crate::consts::{SETTINGS_SAVE_DEBOUNCE_MS, WINDOW_MIN_H, WINDOW_MIN_W};
+use crate::consts::{
+    SETTINGS_SAVE_DEBOUNCE_MS, WINDOW_DEFAULT_H, WINDOW_DEFAULT_W, WINDOW_MIN_H, WINDOW_MIN_W,
+    WINDOW_SCREEN_MARGIN,
+};
 use crate::features::new_kinds::{self, SessionEnv};
 use crate::features::sessions::{self, KindChoice, NewSessionForm};
 use crate::features::settings::{self as settings_view, SettingsChange};
@@ -52,6 +55,14 @@ struct Inbox {
     rx: Receiver<Event>,
     /// Shared with the `Sink`: `Data` bytes sent and not yet applied to the model.
     backlog: Arc<AtomicUsize>,
+}
+
+/// The first-run size cut to a monitor of `monitor` logical pixels: never above what the monitor
+/// holds (less `WINDOW_SCREEN_MARGIN` high), never below the minimum size.
+fn fit_to_monitor(w: f32, h: f32, monitor: egui::Vec2) -> (f32, f32) {
+    let max_w = (monitor.x - WINDOW_SCREEN_MARGIN / 2.0).max(WINDOW_MIN_W);
+    let max_h = (monitor.y - WINDOW_SCREEN_MARGIN).max(WINDOW_MIN_H);
+    (w.min(max_w), h.min(max_h))
 }
 
 /// A connected sink and inbox.
@@ -163,6 +174,8 @@ impl Saves {
 }
 
 pub struct App {
+    /// The window has the first-run size and has not met the monitor yet (cut to it once).
+    fit_to_monitor: bool,
     settings: Settings,
     model: Model,
     toasts: Toasts,
@@ -202,6 +215,8 @@ impl App {
         let (sink, inbox) = channel(ctx);
         let engine = Engine::new(Arc::new(sink));
         let mut app = App::with_parts(settings, Some(engine), inbox, Io::real());
+        app.fit_to_monitor =
+            (app.settings.window_w, app.settings.window_h) == (WINDOW_DEFAULT_W, WINDOW_DEFAULT_H);
         app.saves.wake = Some(ctx.clone());
         app.privilege = elevation::startup_privilege();
         diaglog::info(&format!("start: privilege {:?}", app.privilege));
@@ -228,6 +243,7 @@ impl App {
         let model = Model::new(settings.log_cap_mb as usize * MIB);
         let new_session = NewSessionForm::from_settings(&settings, KindChoice::Client);
         App {
+            fit_to_monitor: false,
             settings,
             model,
             toasts: Toasts::new(),
@@ -247,6 +263,23 @@ impl App {
             close_requested: false,
             saves: Saves::default(),
             io,
+        }
+    }
+
+    /// The first-run window taller than the monitor can hold is cut to it, once, at the first frame
+    /// that knows the monitor (`ViewportInfo::monitor_size`; winit gives no monitor before the
+    /// window exists). A saved size is never touched.
+    fn fit_to_monitor(&mut self, ctx: &egui::Context) {
+        if !self.fit_to_monitor {
+            return;
+        }
+        let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else {
+            return;
+        };
+        self.fit_to_monitor = false;
+        let (w, h) = fit_to_monitor(self.settings.window_w, self.settings.window_h, monitor);
+        if (w, h) != (self.settings.window_w, self.settings.window_h) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         }
     }
 
@@ -539,9 +572,14 @@ impl App {
         let tab = sessions::session_tab_name(s);
         let header = format!("SockWorker {} log, {}", env!("CARGO_PKG_VERSION"), tab);
         // Connection rows in the current language (ARCHITECTURE §7.1).
-        let text = export_rows(&s.log, &s.view.summary_seqs, format, &header, &|event| {
-            log_view::event_text(&s.kind, event)
-        });
+        let text = export_rows(
+            &s.log,
+            &s.view.summary_seqs,
+            &s.conn_numbers(),
+            format,
+            &header,
+            &|event| log_view::event_text(&s.kind, event),
+        );
         let job = SaveJob {
             session: id,
             kind: FileKind::Text,
@@ -783,15 +821,38 @@ impl App {
         }
     }
 
-    /// The panels: toolbar, tabs, status bar, send bar, the session's left panel, log.
+    /// Whether a card (a dialog or a question) is open in this frame. The app knows its cards, so
+    /// the window behind follows at once (`worker_ui::card::block_back` would be a pass late).
+    fn card_open(&self) -> bool {
+        self.show_about
+            || self.show_settings
+            || self.new_session_open
+            || self.saves.in_app.is_some()
+            || self.reopen_foreign.is_some()
+    }
+
+    /// The panels: toolbar, tabs, status bar, send bar, the session's left panel, log. While a
+    /// card is open each panel disables its own content in the first line of its closure (SRF-2):
+    /// never the root `Ui`, which would draw the panel fills half transparent.
     fn draw(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        egui::Panel::top("sockworker_toolbar").show(ui, |ui| {
-            ui.add_space(3.0);
-            sessions::toolbar(ui, &self.model, actions);
-            ui.add_space(1.0);
-        });
+        let block = self.card_open();
+        let ctx = ui.ctx().clone();
+        // The toolbar and the status bar are bands (SRF-1, TBR-1, STS-1).
+        egui::Panel::top("sockworker_toolbar")
+            .frame(worker_ui::theme::bar_frame(&ctx))
+            .show(ui, |ui| {
+                if block {
+                    ui.disable();
+                }
+                ui.add_space(3.0);
+                sessions::toolbar(ui, &self.model, actions);
+                ui.add_space(1.0);
+            });
         if !self.model.sessions.is_empty() {
             egui::Panel::top("sockworker_tabs").show(ui, |ui| {
+                if block {
+                    ui.disable();
+                }
                 ui.add_space(2.0);
                 sessions::tabs(ui, &self.model, actions);
             });
@@ -801,30 +862,47 @@ impl App {
             .privilege
             .keys()
             .map(|(word, tip)| (i18n::t(word), i18n::t(tip)));
-        let status_bar = egui::Panel::bottom("sockworker_status").show(ui, |ui| {
-            status::show(ui, active.and_then(|id| self.model.session(id)), privilege);
-        });
+        let status_bar = egui::Panel::bottom("sockworker_status")
+            .frame(worker_ui::theme::bar_frame(&ctx))
+            .show(ui, |ui| {
+                if block {
+                    ui.disable();
+                }
+                status::show(ui, active.and_then(|id| self.model.session(id)), privilege);
+            });
         // Toasts stay above the status bar, and above the send bar when there is one.
         self.bottom_inset = status_bar.response.rect.height();
         self.toast_avoid.clear();
 
         let Some(s) = active.and_then(|id| self.model.session_mut(id)) else {
-            egui::CentralPanel::default().show(ui, |ui| sessions::empty(ui, actions));
+            egui::CentralPanel::default().show(ui, |ui| {
+                if block {
+                    ui.disable();
+                }
+                sessions::empty(ui, actions);
+            });
             return;
         };
         let id = s.id;
         let error = self.compose_errors.get(&id);
         // Ping and capture sessions send nothing (ARCHITECTURE §12.7): no send bar.
         let out = if send::has_send_bar(&s.kind) {
-            let send_bar = egui::Panel::bottom("sockworker_send")
-                .show(ui, |ui| send::show(ui, s, error, actions));
+            let send_bar = egui::Panel::bottom("sockworker_send").show(ui, |ui| {
+                if block {
+                    ui.disable();
+                }
+                send::show(ui, s, error, actions)
+            });
             self.bottom_inset += send_bar.response.rect.height();
             send_bar.inner
         } else {
             send::SendOutput::default()
         };
-        panel::show(ui, s, actions);
-        let log = egui::CentralPanel::default().show(ui, |ui| log_view::show(ui, s, actions));
+        panel::show(ui, s, actions, block);
+        // The central panel's own parts (the log's tool bar, rows and hex dump) disable
+        // themselves: a disabled `Ui` here would draw their panel fills half transparent.
+        let log =
+            egui::CentralPanel::default().show(ui, |ui| log_view::show(ui, s, actions, block));
         // Toasts keep clear of the hex dump too, open or folded to its header row (they move up
         // above it while there is room, ARCHITECTURE §12.9).
         self.toast_avoid.push(log.inner);
@@ -894,6 +972,7 @@ pub fn safe_file_name(tab: &str) -> String {
 fn export_rows(
     log: &LogBuffer,
     summary_seqs: &[u64],
+    nums: &crate::model::ConnNumbers,
     format: ExportFormat,
     header: &str,
     fmt_event: &dyn Fn(&LogEvent) -> String,
@@ -923,6 +1002,18 @@ fn export_rows(
             std::borrow::Cow::Owned(fields.join("\t"))
         } else {
             std::borrow::Cow::Borrowed(line)
+        };
+        // The connection as the tab numbers it (`SessionModel::conn_no`), as on screen.
+        let line = match e.conn {
+            Some(conn) => {
+                let mut fields: Vec<&str> = line.as_ref().splitn(6, '\t').collect();
+                let number = format!("#{}", nums.no(conn).0);
+                if fields.len() == 6 {
+                    fields[3] = &number;
+                }
+                std::borrow::Cow::Owned(fields.join("\t"))
+            }
+            None => line,
         };
         let line = line.as_ref();
         // Text of a packet row: its summary in place of the escaped bytes.
@@ -993,6 +1084,7 @@ fn pcap_bytes(log: &LogBuffer, snaplen: u32) -> io::Result<Pcap> {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.fit_to_monitor(&ctx);
         self.track_window_size(&ctx);
         if self.drain_events() {
             ctx.request_repaint();
@@ -1049,6 +1141,7 @@ impl eframe::App for App {
             self.open_toast_folder(&folder);
         }
         self.save_settings_when_due(&ctx);
+        worker_ui::focus::paint_ring(&ctx);
         if self.close_requested {
             // The elevated process runs; this one ends through `on_exit` (ARCHITECTURE §10.2).
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1077,6 +1170,14 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn the_first_run_window_is_cut_to_the_monitor() {
+        let fit = |m: (f32, f32)| fit_to_monitor(1100.0, 820.0, egui::vec2(m.0, m.1));
+        assert_eq!(fit((1920.0, 1080.0)), (1100.0, 820.0));
+        assert_eq!(fit((1366.0, 768.0)), (1100.0, 648.0));
+        assert_eq!(fit((1024.0, 600.0)), (964.0, 480.0));
+    }
     use crate::model::{ComposeTarget, SendMode};
     use sock_core::{
         CloseReason, ConnId, CoreError, DataChunk, Direction, ErrorCode, Repeat, SendId,
@@ -1817,7 +1918,7 @@ mod tests {
         let run = push("run summary");
         let no_event = |_: &LogEvent| String::new();
         for format in [ExportFormat::Text, ExportFormat::Hex] {
-            let text = export_rows(&log, &[run], format, "H", &no_event);
+            let text = export_rows(&log, &[run], &Default::default(), format, "H", &no_event);
             let lines: Vec<Vec<&str>> = text
                 .lines()
                 .skip(1)
@@ -1844,20 +1945,43 @@ mod tests {
         );
         packet_entry(&mut log, LinkType::Raw, vec![0x45, 0x00]);
         let no_event = |_: &LogEvent| String::new();
-        let text = export_rows(&log, &[], ExportFormat::Text, "H", &no_event);
+        let text = export_rows(
+            &log,
+            &[],
+            &Default::default(),
+            ExportFormat::Text,
+            "H",
+            &no_event,
+        );
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "# H");
         assert!(lines[1].ends_with("\thi"));
         assert!(lines[2].ends_with("\t0\ttimeout seq=4"), "{}", lines[2]);
         assert!(lines[3].ends_with("\t2\tpkt"), "{}", lines[3]);
-        let hex = export_rows(&log, &[], ExportFormat::Hex, "H", &no_event);
+        let hex = export_rows(
+            &log,
+            &[],
+            &Default::default(),
+            ExportFormat::Hex,
+            "H",
+            &no_event,
+        );
         let lines: Vec<&str> = hex.lines().collect();
         assert!(
             lines[2].ends_with("\ttimeout seq=4"),
             "a ping row has no bytes"
         );
         assert!(lines[3].ends_with("\t45 00"), "a packet row keeps its hex");
+    }
+
+    /// The re-open question is a card: the panels behind it are blocked like for any dialog.
+    #[test]
+    fn the_reopen_question_counts_as_a_card() {
+        let (mut app, _tx) = test_app(temp_dir("reopen-card"));
+        assert!(!app.card_open());
+        app.reopen_foreign = Some(SessionId(1));
+        assert!(app.card_open());
     }
 
     #[test]
@@ -2142,7 +2266,7 @@ mod tests {
         let ko = fs::read_to_string(&saved[0]).unwrap();
         let en = fs::read_to_string(&saved[1]).unwrap();
         let time = localtime::format_iso(now);
-        let row = |sentence: &str| format!("{time}\t-\t127.0.0.1:5000\t#3\t0\t{sentence}\n");
+        let row = |sentence: &str| format!("{time}\t-\t127.0.0.1:5000\t#1\t0\t{sentence}\n");
         for (text, opened, closed) in [
             (
                 &ko,
@@ -2608,6 +2732,59 @@ mod tests {
         });
         out.textures_delta.clear();
         out
+    }
+
+    /// SRF-2: behind an open dialog the scrim is the only shade, once. The panels (toolbar, tabs,
+    /// status bar, send bar, the log) keep opaque fills while their content is disabled; a root
+    /// `Ui` disabled before them would draw the fills half transparent, and the window behind the
+    /// card far darker.
+    #[test]
+    fn the_scrim_is_the_only_shade_behind_an_open_dialog() {
+        fn walk(s: &egui::Shape, found: &mut Vec<egui::Color32>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
+                egui::Shape::Rect(r)
+                    if r.rect.width() >= 1000.0
+                        && r.rect.height() >= 20.0
+                        && r.fill != egui::Color32::TRANSPARENT =>
+                {
+                    found.push(r.fill)
+                }
+                _ => {}
+            }
+        }
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            crate::infra::fonts::install(&ctx);
+            crate::infra::theme::apply(&ctx, settings::ThemeSetting::Light);
+            ctx.set_theme(theme);
+            let (mut app, _tx) = test_app(temp_dir(&format!("scrim-{theme:?}")));
+            let id = open(&mut app, udp_kind());
+            opened(&mut app, id);
+            app.show_settings = true;
+            assert!(app.card_open());
+            let mut out = None;
+            // Enough passes for the scrim's fade-in to end.
+            for _ in 0..60 {
+                out = Some(frame(&ctx, &mut app));
+            }
+            let mut large = Vec::new();
+            for c in &out.unwrap().shapes {
+                walk(&c.shape, &mut large);
+            }
+            let scrim = worker_ui::card::scrim_color(&ctx);
+            let count = large.iter().filter(|c| **c == scrim).count();
+            assert_eq!(count, 1, "{theme:?}: one scrim: {large:?}");
+            let panels: Vec<_> = large.iter().filter(|c| **c != scrim).collect();
+            assert!(
+                panels.len() >= 6,
+                "{theme:?}: toolbar, tabs, status bar, send bar, log bar, log: {large:?}"
+            );
+            assert!(
+                panels.iter().all(|c| c.a() == 255),
+                "{theme:?}: opaque panel fills: {large:?}"
+            );
+        }
     }
 
     /// The app keeps the status bar, and the send bar when a tab is open, clear of toasts
@@ -3089,9 +3266,14 @@ mod tests {
 
         let s = app.model.session(id).unwrap();
         for format in [ExportFormat::Text, ExportFormat::Hex] {
-            let text = export_rows(&s.log, &s.view.summary_seqs, format, "H", &|event| {
-                log_view::event_text(&s.kind, event)
-            });
+            let text = export_rows(
+                &s.log,
+                &s.view.summary_seqs,
+                &s.conn_numbers(),
+                format,
+                "H",
+                &|event| log_view::event_text(&s.kind, event),
+            );
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(lines.len(), 3, "{text}");
             for line in &lines[1..] {
